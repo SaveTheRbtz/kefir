@@ -197,6 +197,7 @@ impl Queue {
             if w.failure.is_some() {
                 // Later publications must not reopen this queue.
                 state.ready.start = usize::MAX;
+                w.b.stop_admission();
                 break;
             }
             if crate::run::parallelism::helping() || w.b.reader_waiting() {
@@ -254,9 +255,9 @@ impl Pipeline {
             self.views.try_reserve_exact(threads + 2).ok()?;
             state.workers.try_reserve_exact(threads).ok()?;
             b.share().ok()?;
-            state
-                .workers
-                .resize_with(threads, || Some(Box::new(Worker::new(threads, b.child()))));
+            state.workers.resize_with(threads, || {
+                Some(Box::new(Worker::new(threads > 1, b.child())))
+            });
             self.queue = Some(
                 b.watch(Queue {
                     state: Mutex::new(state),
@@ -353,9 +354,32 @@ impl Pipeline {
                 return None;
             }
             drop(state.latest);
-            threads = state.workers.len();
-            for worker in state.workers {
-                worker?.finish(b, &mut failure)?;
+            let mut workers = state.workers;
+            threads = workers.len();
+            // Retire each graph against its own ledger. Only the merge and
+            // failure selection need to wait for the other workers.
+            crate::run::parallelism::scope(team, |scope| {
+                for slot in &mut workers {
+                    let mut worker = slot.take()?;
+                    if let Some(scope) = scope
+                        && worker.retention.has_published_graph()
+                    {
+                        scope.spawn(move |_| {
+                            #[cfg(feature = "cache-stats")]
+                            let _flush = crate::cache_stats::Worker;
+                            if worker.retention.retire_worker(&mut worker.b).is_some() {
+                                *slot = Some(worker);
+                            }
+                        });
+                    } else {
+                        worker.retention.retire_worker(&mut worker.b)?;
+                        *slot = Some(worker);
+                    }
+                }
+                Some(())
+            })?;
+            for worker in workers {
+                worker?.merge(b, &mut failure)?;
             }
         }
         let pending = if b.deferred() { threads } else { 0 };

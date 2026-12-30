@@ -548,9 +548,9 @@ impl Pending {
                 s.storage_retries += ready.len() as u64;
                 s.storage_isolated += u64::from(ready.len() == 1);
             });
-            let mut branch = Worker::new(threads, b.child());
+            let mut branch = Worker::new(threads > 1, b.child());
             self.retry(source, decoder, &mut branch, &ready)?;
-            branch.finish(b, &mut failure)?;
+            branch.merge(b, &mut failure)?;
             if let Some(problem) = failure {
                 end = problem.index;
             }
@@ -591,10 +591,11 @@ impl Pending {
         jobs: &[u32],
     ) -> Option<()> {
         if let [index] = jobs {
-            return self.execute(source, decoder, w, *index as usize);
+            self.execute(source, decoder, w, *index as usize)?;
+            return w.retention.retire_worker(&mut w.b);
         }
         let (left, right) = jobs.split_at(jobs.len() / 2);
-        let mut other = Worker::new(w.threads, w.b.child());
+        let mut other = Worker::new(w.pool.is_some(), w.b.child());
         let (a, b) = crate::run::parallelism::join(
             || self.retry(source, decoder, w, left),
             |_| {
@@ -605,7 +606,7 @@ impl Pending {
         );
         a?;
         b?;
-        other.finish(&mut w.b, &mut w.failure)
+        other.merge(&mut w.b, &mut w.failure)
     }
 
     fn execute(
@@ -640,7 +641,8 @@ impl Pending {
             .ok()?;
         env.borrow_prefix(source, job, authority).ok()?;
         let scope = job.scope(&request);
-        let fork = (worker.threads > 1).then_some(kernel::Fork {
+        let fork = worker.pool.as_ref().map(|pool| kernel::Fork {
+            pool,
             source: syntax.1,
             scope: &scope,
             large,
@@ -658,7 +660,7 @@ impl Pending {
             fork,
         );
         if attempt != Ok(kernel::Attempt::Checked) {
-            worker.retire_graph()?;
+            worker.retention.retire_worker(&mut worker.b)?;
         }
         let result = match attempt {
             Ok(kernel::Attempt::Checked) => {
@@ -743,23 +745,23 @@ pub(super) struct Problem {
     pub(super) error: Option<FailureReport>,
 }
 struct Worker {
-    threads: usize,
+    // A thief can draw a fresh budget without borrowing the active ledger.
+    pool: Option<std::sync::Arc<crate::resource::Shared>>,
     failure: Option<Problem>,
     b: Budget,
     retention: kernel::Retention,
 }
 
 impl Worker {
-    fn new(threads: usize, b: Budget) -> Self {
+    fn new(parallel: bool, b: Budget) -> Self {
         Self {
-            threads,
+            pool: parallel.then(|| b.pool().clone()),
             b,
             failure: None,
             retention: Default::default(),
         }
     }
-    fn finish(mut self, b: &mut Budget, failure: &mut Option<Problem>) -> Option<()> {
-        self.retire_graph()?;
+    fn merge(self, b: &mut Budget, failure: &mut Option<Problem>) -> Option<()> {
         if let Some(problem) = self.failure
             && failure.is_none_or(|p| problem.index < p.index)
         {
@@ -767,13 +769,14 @@ impl Worker {
         }
         b.merge(self.b)
     }
-
-    fn retire_graph(&mut self) -> Option<()> {
+}
+impl kernel::Retention {
+    fn retire_worker(&mut self, b: &mut Budget) -> Option<()> {
         // Dropping a retained graph charges its final literals. A failed
         // debit is already recorded against the entire shared run.
-        match self.retention.retire(&mut self.b) {
+        match self.retire(b) {
             Ok(()) => Some(()),
-            Err(ResourceError::Work) if self.b.conflict().is_some() => Some(()),
+            Err(ResourceError::Work) if b.conflict().is_some() => Some(()),
             Err(_) => None,
         }
     }

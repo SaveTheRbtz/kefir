@@ -4,7 +4,7 @@ use std::mem::size_of;
 
 use std::sync::{
     Arc, Condvar, Mutex, OnceLock, Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed},
 };
 
 pub(crate) mod failure;
@@ -108,11 +108,11 @@ const _: () = assert!(size_of::<Progress>() == 24);
 
 // Each successful reservation observes the simultaneous usage at its
 // atomic debit. Owners merge these observations without another atomic.
-struct Shared {
+pub(crate) struct Shared {
+    limit: u64,
     bytes: AtomicU64,
     work: AtomicU64,
-    exhausted: AtomicBool,
-    deferred: AtomicBool,
+    drain: AtomicU8,
     start: (Progress, Snapshot),
     // The worker pool owns child budgets. A weak link avoids a cycle.
     owner: OnceLock<Weak<dyn Reclaim>>,
@@ -133,8 +133,23 @@ pub(crate) trait Reclaim: Send + Sync {
 }
 
 impl Shared {
+    pub(crate) fn child(self: &Arc<Self>) -> Budget {
+        Budget {
+            shared: Some(Arc::clone(self)),
+            work_bound: PARTIAL,
+            worker: true,
+            ..Budget::with_limit(self.limit)
+        }
+    }
+
+    // Any reason closes admission. A failed proof and an earlier storage
+    // refusal can race, so retain both until the reader joins the workers.
+    const FAILED: u8 = 1;
+    const DEFERRED: u8 = 2;
+    const EXHAUSTED: u8 = 4;
+
     fn decline(&self, error: ResourceError) -> ResourceError {
-        self.exhausted.store(true, Relaxed);
+        self.drain.fetch_or(Self::EXHAUSTED, Relaxed);
         error
     }
     fn signal(&self) {
@@ -884,10 +899,10 @@ impl Budget {
         let mut prefix = self.progress;
         prefix.checked_declarations = prefix.checked_declarations.saturating_sub(1);
         self.shared = Some(Arc::new(Shared {
+            limit: self.limit,
             bytes: AtomicU64::new(self.remaining_storage()),
             work: AtomicU64::new(self.remaining_work()),
-            exhausted: AtomicBool::new(false),
-            deferred: AtomicBool::new(false),
+            drain: AtomicU8::new(0),
             start: (prefix, self.snapshot),
             owner: OnceLock::new(),
             waiting: AtomicBool::new(false),
@@ -928,12 +943,11 @@ impl Budget {
     // Only the input owner can keep a read buffer or wait for space.
     // Every fork, including the first, is a nonblocking worker.
     pub(crate) fn child(&self) -> Self {
-        Self {
-            shared: self.shared.clone(),
-            work_bound: PARTIAL,
-            worker: true,
-            ..Self::with_limit(self.limit)
-        }
+        self.pool().child()
+    }
+
+    pub(crate) fn pool(&self) -> &Arc<Shared> {
+        self.shared.as_ref().expect("shared worker budget")
     }
 
     // The input remains live while we check any unfinished judgments.
@@ -945,14 +959,24 @@ impl Budget {
     }
 
     pub(crate) fn defer_storage(&mut self) -> u64 {
-        self.shared.as_ref().unwrap().deferred.store(true, Relaxed);
+        self.pool().drain.fetch_or(Shared::DEFERRED, Relaxed);
         std::mem::take(&mut self.refused)
+    }
+
+    pub(crate) fn stop_admission(&self) {
+        self.pool().drain.fetch_or(Shared::FAILED, Relaxed);
+    }
+
+    pub(crate) fn draining(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|pool| pool.drain.load(Relaxed) != 0)
     }
 
     pub(crate) fn deferred(&self) -> bool {
         self.shared
             .as_ref()
-            .is_some_and(|pool| pool.deferred.load(Relaxed))
+            .is_some_and(|pool| pool.drain.load(Relaxed) & Shared::DEFERRED != 0)
     }
 
     // A physical shortage can belong to different tasks under different
@@ -960,7 +984,7 @@ impl Budget {
     // supply public counters for a failed aggregate reservation.
     pub(crate) fn conflict(&self) -> Option<(Progress, Snapshot)> {
         let pool = self.shared.as_ref()?;
-        pool.exhausted.load(Relaxed).then_some(pool.start)
+        (pool.drain.load(Relaxed) & Shared::EXHAUSTED != 0).then_some(pool.start)
     }
 
     pub(crate) fn close(&mut self) -> Option<()> {
@@ -972,7 +996,7 @@ impl Budget {
             {
                 return None;
             }
-            if !pool.exhausted.load(Relaxed) {
+            if self.conflict().is_none() {
                 #[cfg(all(
                     feature = "cache-stats",
                     target_os = "linux",
@@ -1000,7 +1024,7 @@ impl Budget {
         self.work_bound += child.work_bound - PARTIAL;
         let total = self.snapshot.work_charged + child.snapshot.work_charged;
         if total > WORK || (total > self.work_bound && self.post_work(total).is_err()) {
-            self.shared.as_ref()?.exhausted.store(true, Relaxed);
+            self.shared.as_ref()?.decline(ResourceError::Work);
         }
         self.snapshot.work_charged = total.min(WORK);
         self.snapshot.peak_live_capacity_bytes = self

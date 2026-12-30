@@ -171,6 +171,7 @@ fn check_level_count(required: usize) -> Result<(), ResourceError> {
 pub(crate) struct Levels<'rows> {
     scope: OriginalUniverseScope,
     nodes: crate::syntax::column::Column<'rows, Level>,
+    schema: &'rows [Level],
     graph: Option<Vec<Level>>,
 }
 
@@ -196,6 +197,7 @@ impl<'rows> Levels<'rows> {
                 profile: crate::check::rules::RuleProfile::LeanExport310,
             },
             nodes: Default::default(),
+            schema: &[],
             graph: None,
         }
     }
@@ -211,33 +213,24 @@ impl<'rows> Levels<'rows> {
         // A borrowed prefix cannot be re-published or used to start a
         // repair. The column transfers neither ownership nor an Arc.
         self.nodes = source.nodes.prefix(end)?;
+        self.schema = &[];
         self.scope = scope;
         Ok(())
     }
 
-    // Only quotient schemas add untagged levels to a private session.
-    // Keep their slot numbers, never a later input row or a graph-local ID.
-    pub(crate) fn fork_schema(
-        &self,
-        end: usize,
-        parent: &Levels<'_>,
-        b: &mut Budget,
-    ) -> Result<Self, ResourceError> {
-        let rows = parent
-            .nodes
-            .range(end..parent.nodes.len())
-            .ok_or(ResourceError::Invariant)?;
-        let mut nodes = self.nodes.repair_prefix(end, b)?;
-        if let Err(error) = nodes.grow(b, parent.nodes.len()) {
-            nodes.retire_repair(b)?;
-            return Err(error);
-        }
-        for &row in rows {
-            nodes.push(row);
+    // The private quotient templates extend the original prefix. Share
+    // these immutable rows, never a later input row or a graph-local ID.
+    pub(crate) fn schema_view(&self, end: usize) -> Result<Levels<'_>, ResourceError> {
+        if self.graph.is_some() || end == 0 || end != self.nodes.base().len() {
+            return Err(ResourceError::Invariant);
         }
         Ok(Levels {
-            nodes,
-            scope: parent.scope,
+            nodes: self.nodes.prefix(end)?,
+            schema: self
+                .nodes
+                .range(end..self.nodes.len())
+                .ok_or(ResourceError::Invariant)?,
+            scope: self.scope,
             graph: None,
         })
     }
@@ -309,7 +302,7 @@ impl<'rows> Levels<'rows> {
     pub(crate) fn len(&self) -> usize {
         match &self.graph {
             Some(rows) => GENERATED + rows.len(),
-            None => self.nodes.len(),
+            None => self.nodes.len() + self.schema.len(),
         }
     }
 
@@ -389,7 +382,7 @@ impl<'rows> Levels<'rows> {
     }
     fn raw_resolve_slot(&self, slot: u32) -> Result<LevelId, ResourceError> {
         let slot = slot as usize;
-        if slot < self.nodes.len()
+        if slot < self.nodes.len() + self.schema.len()
             || (slot >= GENERATED
                 && self
                     .graph
@@ -410,7 +403,9 @@ impl<'rows> Levels<'rows> {
     fn raw_get(&self, id: LevelId) -> Result<Level, ResourceError> {
         let slot = id.0 as usize;
         let row = if slot < GENERATED {
-            self.nodes.get(slot)
+            self.nodes
+                .get(slot)
+                .or_else(|| self.schema.get(slot.checked_sub(self.nodes.len())?))
         } else {
             self.graph
                 .as_ref()
@@ -536,6 +531,7 @@ impl Levels<'static> {
         Ok(Self {
             scope,
             nodes: self.nodes.repair_prefix(end, b)?,
+            schema: &[],
             graph: None,
         })
     }

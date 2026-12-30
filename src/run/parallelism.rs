@@ -145,7 +145,10 @@ pub(crate) fn team(threads: usize, limited: &mut Option<ThreadPool>) -> Option<&
     }
 }
 
-pub(crate) fn scope<R>(team: Option<&ThreadPool>, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
+pub(crate) fn scope<'s, R>(
+    team: Option<&ThreadPool>,
+    f: impl FnOnce(Option<&Scope<'s>>) -> R,
+) -> R {
     match team {
         Some(p) => p.in_place_scope(|s| f(Some(s))),
         None => f(None),

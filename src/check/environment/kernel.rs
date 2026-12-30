@@ -546,19 +546,29 @@ pub(super) fn check(
                 .ok_or(Stop::Unsupported)?,
             );
         }
-        let answer = attempt(
-            environment,
-            scope,
-            work.names,
-            work.expressions,
-            work.levels,
-            work.budget,
-            types,
-            retention.take(),
-            *work.stack_range,
-            scoped,
-            fork,
-        )
+        let mut run = |levels: &mut Levels<'_>, fork: Option<Fork<'_>>| {
+            attempt(
+                environment,
+                scope,
+                work.names,
+                work.expressions,
+                levels,
+                work.budget,
+                types,
+                retention.take(),
+                *work.stack_range,
+                scoped,
+                fork,
+            )
+        };
+        let answer = if let Some(mut f) = fork
+            && types.is_some()
+        {
+            f.source = work.levels;
+            run(&mut f.source.schema_view(scope.level_end)?, Some(f))
+        } else {
+            run(work.levels, fork)
+        }
         .map_err(Stop::Normalization)?;
         match answer {
             Attempt::NeedsQuotient => schema = true,
@@ -722,6 +732,7 @@ pub(super) fn frozen_declaration(
 // A source-size hint at entry. Every nested premise can offer more work.
 #[derive(Clone, Copy)]
 pub(super) struct Fork<'a> {
+    pub(super) pool: &'a std::sync::Arc<crate::resource::Shared>,
     pub(super) source: &'a Levels<'a>,
     pub(super) scope: &'a Scope<'a>,
     pub(super) large: bool,

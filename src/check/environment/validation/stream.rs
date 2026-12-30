@@ -222,9 +222,9 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     budget.switch_bucket(crate::resource::Bucket::Input);
     #[cfg(feature = "cache-stats")]
     let reader = crate::cache_stats::scheduler::Reader::start();
-    let threads = schedule.unwrap_or(1);
     let mut limited = None;
-    let team = crate::run::parallelism::team(threads, &mut limited);
+    let team = crate::run::parallelism::team(schedule.unwrap_or(1), &mut limited);
+    let threads = team.map_or(1, |pool| pool.current_num_threads());
     let (mut result, resolved, retained_cleanup) = loop {
         let mut pending = schedule
             .map(|_| super::super::frozen::Pending::since(stream.decoder().syntax().2.len()));
@@ -247,9 +247,9 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                         )
                         .ok_or_else(|| Mapped::Consumer(invariant()))?;
                 }
-                // A worker needs space. Close just the published interval before
-                // pinning more input or blocking on a pipe. Keep the decoder live.
-                if budget.deferred() {
+                // Join before another read. Earlier jobs still decide the
+                // verdict, and a storage pause can resume this decoder.
+                if budget.draining() {
                     break Ok(true);
                 }
                 let next = stream.next(budget, |item, decoder, budget| {
@@ -317,11 +317,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                 match next {
                     Ok(Next::End) => break Ok(false),
                     Ok(Next::Item(())) if rejection.is_some() => break Ok(false),
-                    Ok(Next::Header | Next::Item(())) => {
-                        if budget.conflict().is_some() {
-                            break Err(Mapped::Consumer(crate::resource::failure::CONCURRENT));
-                        }
-                    }
+                    Ok(Next::Header | Next::Item(())) => {}
                     Err(error) => {
                         #[cfg(feature = "introspection")]
                         if !matches!(error, Failure::Consumer(_)) {
@@ -625,6 +621,26 @@ mod pressure {
     }
 
     #[test]
+    fn failed_proof_stops_before_the_next_read() {
+        let invalid = std::str::from_utf8(INPUT)
+            .unwrap()
+            .replace(r#""body":1"#, r#""body":0"#);
+        let mut tail = &b"{unread}\n"[..];
+        let mut b = Budget::new();
+        let mut decoder = Decoder::new(&mut b).unwrap();
+        let done = check_with_axiom_policy(
+            &mut invalid.as_bytes().chain(&mut tail),
+            &mut decoder,
+            &mut b,
+            crate::AxiomPolicy::default(),
+            Some(1),
+        )
+        .unwrap();
+        assert_eq!(done.rejection().unwrap().declaration.get(), 1);
+        assert_eq!(tail, b"{unread}\n");
+    }
+
+    #[test]
     fn shared_exhaustion_has_no_racing_declaration_location() {
         let run = |b: &mut Budget, threads| {
             let mut decoder = Decoder::new(b).unwrap();
@@ -725,6 +741,7 @@ mod pressure {
                         .unwrap();
                     b.release(hold).unwrap();
                     assert_eq!(b.deferred(), gaps != 0);
+                    assert_eq!(b.draining(), gaps != 0 || rejected);
                     let before = pending.verified_prefix();
                     assert_eq!(before, if gaps != 0 { 0 } else { ordinal as usize });
                     // Occupy the complete shared pool between declarations.
