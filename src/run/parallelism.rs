@@ -113,15 +113,10 @@ pub(super) fn pool() -> Option<&'static ThreadPool> {
 
 thread_local! {
     static WIDTH: Cell<usize> = const { Cell::new(0) };
-    static JOINING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(crate) fn team_size() -> usize {
     WIDTH.get().max(1)
-}
-
-pub(crate) fn helping() -> bool {
-    JOINING.get()
 }
 
 // Only pool workers have the checker's stack and can offer a premise
@@ -132,14 +127,6 @@ pub(crate) fn join<A: Send, B: Send>(
     b: impl FnOnce(bool) -> B + Send,
 ) -> (A, B) {
     if WIDTH.get() != 0 {
-        // Rayon can run another consumer here while a stolen child finishes.
-        struct Restore(bool);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                JOINING.set(self.0);
-            }
-        }
-        let _restore = Restore(JOINING.replace(true));
         #[cfg(feature = "cache-stats")]
         let b = move |stolen| crate::cache_stats::scheduler::task(|| b(stolen));
         rayon_core::join_context(|_| a(), |cx| b(cx.migrated()))
@@ -157,22 +144,6 @@ fn only_checker_workers_share_the_retention_allowance() {
     let team = build(3).unwrap();
     assert_eq!(team.broadcast(|_| team_size()), [3; 3]);
     assert_eq!(team_size(), 1);
-}
-
-#[cfg(all(test, not(target_family = "wasm")))]
-#[test]
-fn nested_joins_restore_the_consumers_role() {
-    build(1).unwrap().install(|| {
-        assert!(!helping());
-        join(
-            || {
-                join(|| assert!(helping()), |_| assert!(helping()));
-                assert!(helping());
-            },
-            |_| assert!(helping()),
-        );
-        assert!(!helping());
-    });
 }
 
 pub(crate) fn team(threads: usize, limited: &mut Option<ThreadPool>) -> Option<&ThreadPool> {

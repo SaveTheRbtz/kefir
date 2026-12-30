@@ -86,18 +86,13 @@ impl State {
     }
 
     // Keep adjacent proofs on one warm graph. As the queue drains, leave
-    // individual proofs available to steal. A worker helping a nested join
-    // returns to its suspended proof after a single judgment.
-    fn claim(&mut self, helping: bool) -> Option<std::ops::Range<usize>> {
+    // individual proofs available to steal.
+    fn claim(&mut self) -> Option<std::ops::Range<usize>> {
         if self.ready.is_empty() {
             return None;
         }
         let start = self.ready.start;
-        self.ready.start += if helping {
-            1
-        } else {
-            self.ready.len().div_ceil(self.workers.len())
-        };
+        self.ready.start += self.ready.len().div_ceil(self.workers.len());
         Some(start..self.ready.start)
     }
 }
@@ -178,6 +173,8 @@ impl Queue {
         self.execute()
     }
 
+    // Each task owns one range. Park the graph before offering more work
+    // so a worker inside a nested join can return to its suspended proof.
     fn execute(&self) -> Option<bool> {
         // Count the activation even if another consumer got the last job.
         #[cfg(feature = "cache-stats")]
@@ -187,10 +184,10 @@ impl Queue {
             worker: None,
         };
         let mut state = self.state.lock().ok()?;
-        if state.ready.is_empty() {
+        let Some(claim) = state.claim() else {
             state.scheduled -= 1;
             return Some(false);
-        }
+        };
         // A nested join may already be using this thread's preferred graph.
         let slots = &mut state.workers;
         let id = rayon_core::current_thread_index()
@@ -198,42 +195,36 @@ impl Queue {
             .or_else(|| slots.iter().position(Option::is_some))?;
         active.worker = slots[id].take();
         let w = active.worker.as_deref_mut()?;
-        let helping = crate::run::parallelism::helping();
-        while let Some(claim) = state.claim(helping) {
-            let view = state.latest.clone()?;
-            #[cfg(feature = "cache-stats")]
-            if !state.consumed {
-                state.consumed = true;
-                scheduler::update(|s| s.consumed += 1);
-            }
-            // A range already has independent work. Only single judgments
-            // with spare workers or an empty queue offer nested premises.
-            let split = claim.len() == 1
-                && (state.ready.is_empty() || state.workers.iter().any(Option::is_some));
-            #[cfg(test)]
-            let pause = state.pause.take();
-            drop(state);
-            #[cfg(test)]
-            if let Some(rx) = pause {
-                rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-            }
-            for index in claim {
-                view.jobs
-                    .execute(&view.env, &view.source, w, index, split)?;
-                if w.failure.is_some() {
-                    break;
-                }
-            }
-            state = self.state.lock().ok()?;
+        let view = state.latest.clone()?;
+        #[cfg(feature = "cache-stats")]
+        if !state.consumed {
+            state.consumed = true;
+            scheduler::update(|s| s.consumed += 1);
+        }
+        // A range already has independent work. Only single judgments
+        // with spare workers or an empty queue offer nested premises.
+        let split = claim.len() == 1
+            && (state.ready.is_empty() || state.workers.iter().any(Option::is_some));
+        #[cfg(test)]
+        let pause = state.pause.take();
+        drop(state);
+        #[cfg(test)]
+        if let Some(rx) = pause {
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        }
+        for index in claim {
+            view.jobs
+                .execute(&view.env, &view.source, w, index, split)?;
             if w.failure.is_some() {
-                // Later publications must not reopen this queue.
-                state.ready.start = usize::MAX;
-                w.b.stop_admission();
                 break;
             }
-            if helping || w.b.reader_waiting() {
-                break;
-            }
+        }
+        drop(view);
+        let mut state = self.state.lock().ok()?;
+        if w.failure.is_some() {
+            // Later publications must not reopen this queue.
+            state.ready.start = usize::MAX;
+            w.b.stop_admission();
         }
         let again = !state.ready.is_empty();
         if !again {
@@ -472,15 +463,15 @@ fn a_failure_stops_new_claims_without_cancelling_earlier_work() {
     let mut state = State::default();
     state.workers.resize_with(3, || None);
     assert_eq!(state.extend(8), 3);
-    let first = state.claim(false);
-    assert_eq!(state.claim(true), Some(3..4));
+    let first = state.claim();
+    assert_eq!(state.claim(), Some(3..5));
     assert_eq!(state.extend(10), 0);
-    assert_eq!(state.claim(false), Some(4..6));
-    assert_eq!(state.claim(false), Some(6..8));
-    assert_eq!(state.claim(false), Some(8..9));
+    assert_eq!(state.claim(), Some(5..7));
+    assert_eq!(state.claim(), Some(7..8));
+    assert_eq!(state.claim(), Some(8..9));
     state.ready.start = usize::MAX;
     state.scheduled -= 1;
     assert_eq!(state.extend(12), 0);
-    assert_eq!(state.claim(false), None);
+    assert_eq!(state.claim(), None);
     assert_eq!(first, Some(0..3));
 }
