@@ -413,11 +413,20 @@ The experimental build matched the Arena verdicts but used 973.11 and
 ### Sharing within a proof
 
 Workers [claim one declaration at a time](../../src/check/environment/frozen/pipeline.rs).
-When a worker is free or the queue empties, the [checker](../../src/check/environment/kernel/dag/typing.rs)
-opens independent applications newest first. Earlier expressions cannot
-refer to later ones, so identical terms with the same domain in one
-scope need one check. Linear chains stay intact. Rayon can steal groups
-of ready checks. Only stolen groups build a private graph.
+The [checker](../../src/check/environment/kernel/dag/typing.rs) can offer an
+independent argument to Rayon as soon as it knows its domain. It keeps
+the newer expression local so a stolen earlier premise can release its
+graph while the parent continues. Linear chains stay intact.
+An unstolen argument uses the same graph. A thief borrows the immutable
+input and releases its private graph before returning the verdict.
+
+The checker first reuses exact judgments in its graph. When nested branches
+can encounter the same premise, their enclosing join assigns it once per
+term, checked prefix and argument position in the same lexical scope.
+Equal domains in one graph can share a position. An assignment only records
+who owes the check. The parent records success with its own IDs after the
+entire join succeeds. Changing binders or needing a dependent result ends
+that sharing scope.
 
 [Production runs](evidence/recursive-proofs.csv) matched all 514 Arena
 outcomes. Each revision used its own native PGO and fat LTO build.

@@ -1051,25 +1051,19 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (5, nodes[0], nodes[1], None, "accept", Nested),
         (5, nodes[0], 2, None, "accept", Nested),
         (5, 2, nodes[1], None, "accept", Nested),
-        (
-            5,
-            shared_chain.0,
-            shared_chain.1,
-            None,
-            "accept",
-            SharedNested,
-        ),
+        (5, shared_chain.0, shared_chain.1, None, "accept", Shared),
         (5, diamond.0, nodes[1], None, "accept", Shared),
         (5, nodes[0], diamond.0, None, "accept", Shared),
-        (5, leading[0], nodes[0], None, "accept", SharedNested),
-        (5, nodes[1], trailing[1], None, "accept", SharedNested),
+        (5, leading[0], nodes[0], None, "accept", Shared),
+        (5, nodes[1], trailing[1], None, "accept", Shared),
         (5, leading[0], leading[1], None, "accept", Nested),
         (5, trailing[0], trailing[1], None, "accept", Nested),
-        (5, invalid.0, nodes[1], None, "reject", Inline),
+        // The sibling is exposed before the invalid nested application opens.
+        (5, invalid.0, nodes[1], None, "reject", Pair),
         (5, nodes[0], different, None, "reject", Pair),
         (both, 6, 2, Some(1), "accept", Pair),
         (early_diamond, 6, 2, Some(1), "accept", Shared),
-        (bad_diamond, 6, 2, Some(1), "reject", Inline),
+        (bad_diamond, 6, 2, Some(1), "reject", Pair),
         (later, 6, r, Some(1), "accept", Pair),
         (later, 6, 2, Some(1), "reject", Dependent),
         (first, 6, 2, Some(1), "reject", Pair),
@@ -1078,6 +1072,9 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (5, 1, nodes[1], None, "reject", Inline),
         (5, nodes[0], 1, None, "reject", Inline),
         (13, 1, 1, None, "reject", Inline),
+        // Equal source and prefix, but P and Prop are different domains.
+        (13, 3, 3, None, "reject", Pair),
+        (20, nodes[0], nodes[0], None, "reject", Pair),
         (19, 1, nodes[1], None, "accept", Dependent),
         (19, 3, nodes[1], None, "reject", Dependent),
         (20, nodes[0], 1, None, "accept", Dependent),
@@ -1086,8 +1083,9 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (select, l, nodes[1], None, "reject", Pair),
         (5, diamond.0, diamond.1, None, "accept", Shared),
         (5, hidden.0, hidden.1, None, "accept", SharedNested),
-        (5, hidden.0, mismatch, None, "reject", Shared),
-        (5, invalid.0, invalid.1, None, "reject", Inline),
+        // The mismatch can fail before the sibling discovers shared work.
+        (5, hidden.0, mismatch, None, "reject", Pair),
+        (5, invalid.0, invalid.1, None, "reject", Pair),
         // The same #0 is a proof in one branch and a proposition in the other.
         (5, nodes[0], 6, Some(1), "accept", Pair),
         (5, nodes[0], 6, Some(0), "reject", Inline),
@@ -1200,7 +1198,10 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
             let misses = forks["misses"].as_u64().unwrap();
             if parallel && matches!(mode, Split::Shared | Split::SharedNested) {
                 let reuse = &report["caches"]["independent_shared_premise"];
-                assert!(reuse["hits"].as_u64().unwrap() > 0);
+                assert!(
+                    reuse["hits"].as_u64().unwrap() > 0,
+                    "{expected} ({size} bytes, {threads} workers)"
+                );
             }
             if split && matches!(mode, Split::Nested | Split::SharedNested) {
                 assert!(hits + misses >= 2, "expected nested forks");
@@ -1218,7 +1219,7 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
                 offers["hits"].as_u64().unwrap() + offers["misses"].as_u64().unwrap(),
                 hits + misses
             );
-            // A failed left premise cancels an unclaimed right branch.
+            // A failed local premise can cancel an unstolen sibling.
             if split && stolen + steps["misses"].as_u64().unwrap() == 0 {
                 assert_eq!(expected, "reject");
                 assert_eq!(offers["hits"], 0);

@@ -2733,6 +2733,9 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
         // A cached type still requires conversion. An unused proof still
         // requires verification, even with the very same checked prefix.
         let other = d.eval(prop, 0, NONE).unwrap();
+        let row = d.k.exprs.get(root, d.k.b).unwrap();
+        assert_eq!(d.cached_premise(row, 0, expected).unwrap(), (true, NONE));
+        assert_eq!(d.cached_premise(row, 0, other).unwrap(), (false, NONE));
         let reused = d.source_term(root, 0, other).unwrap();
         assert!(d.check_term(reused, other).is_err());
         // A conversion-only template result cannot authorize the original.
@@ -2747,6 +2750,7 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
         assert!(matches!(d.node(value), Node::App(..)));
         assert_eq!(d.h.source[&(root, 0, NONE)], value);
         assert_eq!(d.info(value).ty(), expected);
+        assert_eq!(d.cached_premise(row, 0, other).unwrap(), (false, value));
     });
 }
 

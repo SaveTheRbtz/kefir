@@ -849,15 +849,13 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     // Key by the values actually read when they fit in the source key.
     // Only a full environment key needs a pending slot before a miss.
     #[inline(always)]
-    fn resolve<const SRC: bool>(
+    fn source_key<const SRC: bool>(
         &mut self,
         n: Expression<'w>,
         mut env: u32,
         li: u32,
         mut pending: Id,
-        demand: Demand,
-    ) -> R<Term> {
-        let li = Scope::instance(n, li);
+    ) -> R<(SourceKey, u32, Id)> {
         let mut instance = li;
         let capture = if !n.has_loose_bvars() {
             env = 0;
@@ -920,7 +918,36 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 env
             }
         };
-        let key = (n.id(), capture, instance);
+        Ok(((n.id(), capture, instance), env, pending))
+    }
+
+    // A completed judgment must match this exact expectation. An unchecked
+    // value can still hold the parent's receipt after a successful join.
+    fn cached_premise(&mut self, row: Expression<'w>, env: u32, expected: Id) -> R<(bool, Id)> {
+        let (key, _, _) = self.source_key::<true>(row, env, NONE, NONE)?;
+        Ok(
+            match self.h.source.get(&key).copied().map(Term::decode::<true>) {
+                Some(Term::Verified(actual)) => (actual == expected, NONE),
+                Some(Term::Value(v)) => {
+                    let info = self.info(v);
+                    (info.ty() == expected || info.checked_against(expected), v)
+                }
+                None => (false, NONE),
+            },
+        )
+    }
+
+    #[inline(always)]
+    fn resolve<const SRC: bool>(
+        &mut self,
+        n: Expression<'w>,
+        env: u32,
+        li: u32,
+        pending: Id,
+        demand: Demand,
+    ) -> R<Term> {
+        let li = Scope::instance(n, li);
+        let (key, mut env, pending) = self.source_key::<SRC>(n, env, li, pending)?;
         // Templates may reduce on entry. Only structural interning can
         // share the result with an occurrence that still needs checking.
         let hit = self.h.source.get(&key).copied().map(Term::decode::<SRC>);
