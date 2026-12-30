@@ -206,16 +206,18 @@ impl CallKey {
 }
 
 impl Heap {
+    // One-based links make zero fail the same checked load as any missing row.
+    #[inline]
+    fn link(&self, id: u32) -> Option<(u32, Id)> {
+        self.envs.base().get((id as usize).wrapping_sub(1)).copied()
+    }
+
     #[inline]
     pub(super) fn captured_at(&self, env: &mut u32, skip: u32) -> Option<Id> {
-        // Links are one-based. Zero maps outside the slice, so a
-        // short chain fails the same checked load as any missing row.
-        let rows = self.envs.base();
-        let link = |id: u32| rows.get((id as usize).wrapping_sub(1));
         for _ in 0..skip {
-            *env = link(*env)?.0;
+            *env = self.link(*env)?.0;
         }
-        let &(older, x) = link(*env)?;
+        let (older, x) = self.link(*env)?;
         *env = older;
         Some(x)
     }
@@ -382,10 +384,7 @@ impl Dag<'_, '_, '_, '_> {
         // compiled misses need a new environment with gaps filled in.
         if prefix.is_none() {
             const { assert!(u64::BITS as usize <= WINDOW) }
-            if scope.env == 0 {
-                return no();
-            }
-            self.displayed(scope.env, width as u32)?;
+            self.binding(scope.env, width as u32 - 1)?;
         }
         let slots = prefix.map(|args| args.slice(self.h.edges.base()));
         if slots.is_some_and(|s| s.len() < width) {
@@ -782,90 +781,61 @@ impl Dag<'_, '_, '_, '_> {
     pub(super) fn outer(&self, env: u32) -> u32 {
         self.h.envs[(env - 1) as usize].0
     }
+
+    // A binding supplies both a value and its lexical parent. Fill
+    // the same path for both requests, bounded by the display size.
+    #[inline]
+    fn binding(&mut self, env: u32, i: u32) -> R<(u32, Id)> {
+        let d = &self.display;
+        if env == d.root && (i as usize) < d.depth {
+            return Ok(d.at(i as usize));
+        }
+        self.load_binding(env, i as usize)
+    }
+
+    fn load_binding(&mut self, env: u32, i: usize) -> R<(u32, Id)> {
+        let read = |id| self.h.link(id).ok_or(KErr::Unsupported);
+        let d = &mut self.display;
+        if d.root != env || d.depth == 0 {
+            d.select(env, read(env)?);
+        }
+        if i < d.depth {
+            return Ok(d.at(i));
+        }
+        let mut link = d.at(d.depth - 1);
+        let depth = (i + 1).min(WINDOW);
+        for j in d.depth..depth {
+            link = read(link.0)?;
+            d.links[(d.start + j) & (WINDOW - 1)] = link;
+        }
+        d.depth = depth;
+        for _ in depth..=i {
+            link = read(link.0)?;
+        }
+        Ok(link)
+    }
+
     #[inline]
     pub(super) fn slot(&mut self, mut env: u32, i: u32) -> R<Id> {
-        // Every cached edge already has a binding. Only a miss needs
-        // the numeric bound on the length of the chain.
-        let d = &self.display;
-        if d.root == env && (i as usize) < d.depth {
-            self.k.steps_by(u64::from(i) + 1)?;
-            return Ok(d.at(i as usize).1);
-        }
         if i >= env {
             return no();
         }
         self.k.steps_by(u64::from(i) + 1)?;
-        if i >= 8 {
-            if i < WINDOW as u32 {
-                self.resolve_ancestor(env, i + 1)?;
-                return Ok(self.display.at(i as usize).1);
-            }
-            env = self.resolve_ancestor(env, i)?;
-            if env == 0 {
-                return no();
-            }
-            return Ok(self.h.envs[(env - 1) as usize].1);
+        // A short read from another scope needn't displace the cached path.
+        if i < 8 && env != self.display.root {
+            return self.h.captured_at(&mut env, i).ok_or(KErr::Unsupported);
         }
-        self.h.captured_at(&mut env, i).ok_or(KErr::Unsupported)
+        Ok(self.binding(env, i)?.1)
     }
 
-    // Caller charges the full logical distance. The last parent may
-    // be zero when skipping a whole capture prefix. No path extends
-    // through zero, even if an abandoned sibling was longer.
+    // The caller charges the full logical distance, including any pending slot.
     #[inline]
-    pub(super) fn displayed(&mut self, env: u32, skip: u32) -> R<u32> {
-        if let Some(owner) = self.display.cached(env, skip) {
-            return Ok(owner);
-        }
-        self.resolve_ancestor(env, skip)
-    }
-
-    #[inline(never)]
-    pub(super) fn resolve_ancestor(&mut self, env: u32, skip: u32) -> R<u32> {
-        debug_assert!(env != 0);
-        let depth = skip.min(WINDOW as u32) as usize;
-        let mask = WINDOW - 1;
-        let d = &mut self.display;
-        if d.root != env {
-            // Popping drops just the first edge. A push can evict the
-            // oldest edge. Siblings keep their common suffix.
-            if d.root != 0 && d.depth != 0 && d.links[d.start].0 == env {
-                d.start = d.start.wrapping_add(1) & mask;
-                d.depth -= 1;
-            } else {
-                let link = self.h.envs[(env - 1) as usize];
-                if d.root != 0 && link.0 == d.root {
-                    d.start = d.start.wrapping_sub(1) & mask;
-                    d.depth = (d.depth + 1).min(WINDOW);
-                } else if d.root == 0 || d.depth == 0 || link.0 != d.links[d.start].0 {
-                    d.depth = 1;
-                }
-                d.links[d.start] = link;
-            }
-            d.root = env;
-        }
-        let mut row;
-        if depth > d.depth {
-            row = d.ancestor(d.depth);
-            for i in d.depth..depth {
-                if row == 0 {
-                    return no();
-                }
-                let link = self.h.envs[(row - 1) as usize];
-                d.links[d.start.wrapping_add(i) & mask] = link;
-                row = link.0;
-            }
-            d.depth = depth;
+    pub(super) fn ancestor(&mut self, env: u32, skip: u32) -> R<u32> {
+        if skip == 0 {
+            Ok(env)
         } else {
-            row = d.ancestor(depth);
+            Ok(self.binding(env, skip - 1)?.0)
         }
-        for _ in depth as u32..skip {
-            if row == 0 {
-                return no();
-            }
-            row = self.h.envs[(row - 1) as usize].0;
-        }
-        Ok(row)
     }
 }
 
@@ -1203,7 +1173,7 @@ mod tests {
                 );
                 // The cached empty ancestor of a shorter chain is not
                 // an environment that can supply the oldest binding.
-                assert_eq!(d.displayed(parent, width - 1).unwrap(), 0);
+                assert_eq!(d.ancestor(parent, width - 1).unwrap(), 0);
                 let before = d.k.steps;
                 assert!(matches!(
                     d.captured_binder(false, ty, scope(parent), mask, None),

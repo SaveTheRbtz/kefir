@@ -264,22 +264,22 @@ impl Display {
         self.links[self.start.wrapping_add(i) & (WINDOW - 1)]
     }
 
-    #[inline]
-    fn ancestor(&self, skip: usize) -> u32 {
-        if skip == 0 {
-            self.root
+    // A pop removes one binding. A push prepends one and may evict
+    // the oldest. Siblings differ only at the front.
+    fn select(&mut self, env: u32, link: (u32, Id)) {
+        if self.depth > 1 && self.at(0).0 == env {
+            self.start = self.start.wrapping_add(1) & (WINDOW - 1);
+            self.depth -= 1;
         } else {
-            self.at(skip - 1).0
+            if self.root != 0 && link.0 == self.root {
+                self.start = self.start.wrapping_sub(1) & (WINDOW - 1);
+                self.depth = (self.depth + 1).min(WINDOW);
+            } else if self.depth == 0 || link.0 != self.at(0).0 {
+                self.depth = 1;
+            }
+            self.links[self.start] = link;
         }
-    }
-
-    #[inline]
-    fn cached(&self, env: u32, skip: u32) -> Option<u32> {
-        if self.root == env && skip as usize <= self.depth {
-            Some(self.ancestor(skip as usize))
-        } else {
-            None
-        }
+        self.root = env;
     }
 }
 
@@ -811,29 +811,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             .value()
     }
 
-    // The caller charges the entire skipped distance, including any
-    // pending slot. A short prefix can already be in the display from
-    // a deeper read. Only fill the display on a long miss.
-    #[inline]
-    fn ancestor(&mut self, mut env: u32, skip: u32) -> R<u32> {
-        if let Some(owner) = self.display.cached(env, skip) {
-            return Ok(owner);
-        }
-        if skip >= 8 {
-            if env == 0 {
-                return no();
-            }
-            return self.resolve_ancestor(env, skip);
-        }
-        for _ in 0..skip {
-            if env == 0 {
-                return no();
-            }
-            env = self.outer(env);
-        }
-        Ok(env)
-    }
-
     fn source_term(&mut self, e: ExprId, env: u32, hint: Id) -> R<Term> {
         if e.slot() as usize >= self.source_end {
             return no();
@@ -1240,7 +1217,7 @@ fn lexical_display_follows_siblings_returns_and_unrelated_bindings() {
         let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
         let mut chain = Vec::new();
         let mut root = 0;
-        for _ in 0..(WINDOW + 18) {
+        for _ in 0..(2 * WINDOW + 1) {
             let x = d.fresh(ty).unwrap();
             let y = d.fresh(ty).unwrap();
             // Interleave two extensions to make the retained edges
@@ -1257,13 +1234,19 @@ fn lexical_display_follows_siblings_returns_and_unrelated_bindings() {
         }
         for j in (8..chain.len()).rev() {
             let (env, sibling, _) = chain[j];
-            for offset in [8, j, j / 2] {
+            for offset in [1, 8, j, j / 2] {
                 let before = d.k.steps;
                 assert_eq!(d.slot(env, offset as u32).unwrap(), chain[j - offset].2);
                 assert_eq!(d.k.steps - before, offset as u64 + 1);
                 assert_eq!(d.slot(sibling, offset as u32).unwrap(), chain[j - offset].2);
+                assert_eq!(
+                    d.ancestor(sibling, offset as u32).unwrap(),
+                    chain[j - offset].0
+                );
+                assert_eq!(d.ancestor(env, offset as u32).unwrap(), chain[j - offset].0);
             }
-            assert_eq!(d.displayed(env, (j + 1) as u32).unwrap(), 0);
+            assert_eq!(d.ancestor(env, (j + 1) as u32).unwrap(), 0);
+            assert!(d.ancestor(env, (j + 2) as u32).is_err());
             assert!(d.slot(env, (j + 1) as u32).is_err());
             assert!(d.slot(env, (j + 2) as u32).is_err());
         }
@@ -1288,7 +1271,6 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
         }
         assert_eq!(d.slot(root, n - 1).unwrap(), zero);
         for i in 0..8 {
-            assert_eq!(d.display.cached(root, i), Some(root - i));
             let before = d.k.steps;
             assert_eq!(d.slot(root, i).unwrap(), other);
             assert_eq!(d.k.steps - before, u64::from(i) + 1);
@@ -1319,7 +1301,6 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
             shorter = d.push(shorter, zero).unwrap();
         }
         assert_eq!(shorter, root);
-        assert_eq!(d.display.cached(shorter, 1), None);
         assert_eq!(d.slot(shorter, 1).unwrap(), zero);
         let before = d.k.steps;
         assert!(d.slot(shorter, n - 1).is_err());
@@ -1336,7 +1317,6 @@ fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
         let mut env = root;
         for i in 0..depth {
             assert_eq!(d.ancestor(root, i).unwrap(), env);
-            assert_eq!(d.display.cached(root, i), Some(env));
             let link = d.h.envs[(env - 1) as usize];
             assert_eq!(d.display.at(i as usize), link);
             assert_eq!(d.slot(root, i).unwrap(), link.1);
@@ -1345,8 +1325,6 @@ fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
         assert_eq!(env, 0);
         assert_eq!(d.ancestor(root, depth).unwrap(), 0);
         assert!(d.ancestor(root, depth + 1).is_err());
-        assert_eq!(d.display.cached(root, depth), Some(0));
-        assert_eq!(d.display.cached(root, depth + 1), None);
         assert!(matches!(d.slot(root, depth), Err(KErr::Unsupported)));
     }
 
@@ -1369,23 +1347,22 @@ fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
         assert!(parent >= n);
         assert_eq!(d.ancestor(0, 0).unwrap(), 0);
         assert!(d.ancestor(0, 1).is_err());
-        d.displayed(parent, 8).unwrap();
+        d.ancestor(parent, 8).unwrap();
         // A different root, even one with a shared suffix, must miss.
         assert_eq!(d.ancestor(right, 1).unwrap(), parent);
         assert_eq!(d.ancestor(parent, 1).unwrap(), d.outer(parent));
         let before = d.k.steps;
         assert!(matches!(d.slot(parent, n - 1), Err(KErr::Unsupported)));
         assert_eq!(d.k.steps - before, u64::from(n));
-        assert_eq!(d.display.cached(parent, n), None);
-        assert_eq!(d.displayed(parent, n - 1).unwrap(), 0);
+        assert_eq!(d.ancestor(parent, n - 1).unwrap(), 0);
         check(d, parent, n - 1);
 
         // Push across the ring boundary, replace only the first edge, then pop.
-        assert_eq!(d.displayed(left, 1).unwrap(), parent);
+        assert_eq!(d.ancestor(left, 1).unwrap(), parent);
         check(d, left, n);
-        assert_eq!(d.displayed(right, 1).unwrap(), parent);
+        assert_eq!(d.ancestor(right, 1).unwrap(), parent);
         check(d, right, n);
-        assert_eq!(d.displayed(parent, 0).unwrap(), parent);
+        assert_eq!(d.ancestor(parent, 1).unwrap(), d.outer(parent));
         check(d, parent, n - 1);
     });
 }
