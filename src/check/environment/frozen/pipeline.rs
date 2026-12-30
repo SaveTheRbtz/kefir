@@ -84,6 +84,22 @@ impl State {
         self.scheduled += wake;
         wake
     }
+
+    // Keep adjacent proofs on one warm graph. As the queue drains, leave
+    // individual proofs available to steal. A worker helping a nested join
+    // returns to its suspended proof after a single judgment.
+    fn claim(&mut self, helping: bool) -> Option<std::ops::Range<usize>> {
+        if self.ready.is_empty() {
+            return None;
+        }
+        let start = self.ready.start;
+        self.ready.start += if helping {
+            1
+        } else {
+            self.ready.len().div_ceil(self.workers.len())
+        };
+        Some(start..self.ready.start)
+    }
 }
 
 impl Reclaim for Queue {
@@ -182,32 +198,32 @@ impl Queue {
             .or_else(|| slots.iter().position(Option::is_some))?;
         active.worker = slots[id].take();
         let w = active.worker.as_deref_mut()?;
-        // Keep the graph while work is ready. Refresh the snapshot only
-        // when the next individual claim falls outside the current view.
-        let (mut snapshot, mut end) = (None, 0);
-        while let Some(index) = state.ready.next() {
-            if index >= end {
-                #[cfg(feature = "cache-stats")]
-                if !state.consumed {
-                    state.consumed = true;
-                    scheduler::update(|s| s.consumed += 1);
-                }
-                snapshot = state.latest.clone();
-                end = state.ready.end;
+        let helping = crate::run::parallelism::helping();
+        while let Some(claim) = state.claim(helping) {
+            let view = state.latest.clone()?;
+            #[cfg(feature = "cache-stats")]
+            if !state.consumed {
+                state.consumed = true;
+                scheduler::update(|s| s.consumed += 1);
             }
+            // A range already has independent work. Only single judgments
+            // with spare workers or an empty queue offer nested premises.
+            let split = claim.len() == 1
+                && (state.ready.is_empty() || state.workers.iter().any(Option::is_some));
             #[cfg(test)]
             let pause = state.pause.take();
-            // A full team with declarations still queued already has
-            // independent work. Otherwise let this proof offer premises.
-            let split = state.ready.is_empty() || state.workers.iter().any(Option::is_some);
             drop(state);
             #[cfg(test)]
             if let Some(rx) = pause {
                 rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             }
-            let view = snapshot.as_ref()?;
-            view.jobs
-                .execute(&view.env, &view.source, w, index, split)?;
+            for index in claim {
+                view.jobs
+                    .execute(&view.env, &view.source, w, index, split)?;
+                if w.failure.is_some() {
+                    break;
+                }
+            }
             state = self.state.lock().ok()?;
             if w.failure.is_some() {
                 // Later publications must not reopen this queue.
@@ -215,7 +231,7 @@ impl Queue {
                 w.b.stop_admission();
                 break;
             }
-            if crate::run::parallelism::helping() || w.b.reader_waiting() {
+            if helping || w.b.reader_waiting() {
                 break;
             }
         }
@@ -454,14 +470,17 @@ fn a_slow_reader_only_pins_its_own_version() {
 #[test]
 fn a_failure_stops_new_claims_without_cancelling_earlier_work() {
     let mut state = State::default();
-    state.workers.push(None);
-    assert_eq!(state.extend(8), 1);
-    let first = state.ready.next();
+    state.workers.resize_with(3, || None);
+    assert_eq!(state.extend(8), 3);
+    let first = state.claim(false);
+    assert_eq!(state.claim(true), Some(3..4));
     assert_eq!(state.extend(10), 0);
-    assert_eq!(state.ready.next(), Some(1));
+    assert_eq!(state.claim(false), Some(4..6));
+    assert_eq!(state.claim(false), Some(6..8));
+    assert_eq!(state.claim(false), Some(8..9));
     state.ready.start = usize::MAX;
     state.scheduled -= 1;
     assert_eq!(state.extend(12), 0);
-    assert_eq!(state.ready.next(), None);
-    assert_eq!(first, Some(0));
+    assert_eq!(state.claim(false), None);
+    assert_eq!(first, Some(0..3));
 }
