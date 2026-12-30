@@ -99,7 +99,7 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 #[derive(Default)]
 struct Completion(AtomicU8);
@@ -623,7 +623,6 @@ impl Pending {
         let mut levels = Levels::worker();
         let stack = kernel::StackRange::at(&anchor);
         let job = &self.jobs[index];
-        let large = job.fresh_rows >= 4096 || job.result.0.load(Ordering::Relaxed) != 0;
         let request = job.request(source)?;
         // A refused shared reservation ends admission on every worker.
         // Report the gap without running the rest of a queued suffix.
@@ -642,11 +641,17 @@ impl Pending {
             .ok()?;
         env.borrow_prefix(source, job, authority).ok()?;
         let scope = job.scope(&request);
+        // One running and one stealable branch per worker is enough to
+        // get started. No subtree gets a fixed share of the pool.
+        let early = (worker.pool.is_some()
+            && (job.fresh_rows >= 1 << kernel::PREMISE_DEPTH
+                || job.result.0.load(Ordering::Relaxed) != 0))
+            .then(|| AtomicUsize::new(2 * rayon_core::current_num_threads()));
         let fork = worker.pool.as_ref().map(|pool| kernel::Fork {
             pool,
             source: syntax.1,
             scope: &scope,
-            large,
+            early: early.as_ref(),
         });
         let attempt = kernel::frozen_declaration(
             &env,

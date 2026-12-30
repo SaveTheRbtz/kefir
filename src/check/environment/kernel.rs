@@ -730,13 +730,16 @@ pub(super) fn frozen_declaration(
     )
 }
 
-// A source-size hint at entry. Every nested premise can offer more work.
+// A balanced binary tree with 4096 leaves has depth 12. Size and depth
+// only guide early planning. The Pi domains determine independence.
+pub(super) const PREMISE_DEPTH: u32 = 12;
+
 #[derive(Clone, Copy)]
 pub(super) struct Fork<'a> {
     pub(super) pool: &'a std::sync::Arc<crate::resource::Shared>,
     pub(super) source: &'a Levels<'a>,
     pub(super) scope: &'a Scope<'a>,
-    pub(super) large: bool,
+    pub(super) early: Option<&'a std::sync::atomic::AtomicUsize>,
 }
 
 #[allow(clippy::too_many_arguments)]

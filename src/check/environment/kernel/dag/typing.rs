@@ -279,7 +279,7 @@ impl Dag<'_, '_, '_, '_> {
             self.info_mut(f).verify(ty);
             ty
         } else if let Some((path, fork)) = context
-            && (fork.large || self.k.steps >= ARGUMENT_WORK)
+            && (fork.early.is_some() || self.k.steps >= ARGUMENT_WORK)
             && let Some(ty) = self.infer_prefix(f, prefix, locals, path, fork)?
         {
             self.info_mut(f).verify(ty);
@@ -353,7 +353,7 @@ impl Dag<'_, '_, '_, '_> {
         mut pair: [Goal; 2],
         locals: u32,
         path: &Spine<'_>,
-        fork: Fork<'_>,
+        mut fork: Fork<'_>,
     ) -> R<()> {
         let (Some((_, a)), Some((_, b))) =
             (self.operands(pair[0].term)?, self.operands(pair[1].term)?)
@@ -361,10 +361,16 @@ impl Dag<'_, '_, '_, '_> {
             return self.discharge(&mut pair, locals, path, fork);
         };
         let expand = if a.iter().any(|x| b.contains(x)) {
-            [None; 2]
-        } else if let Some(indices) = self.shared_application(a, b)? {
-            indices.map(Some)
+            Some([None; 2])
         } else {
+            self.shared_application(a, b)?.map(|path| path.map(Some))
+        };
+        // Overlapping branches, including merge (merge a b) b, should
+        // try ordinary graph reuse before looking for another split.
+        if expand.is_some() || a.contains(&pair[1].term) || b.contains(&pair[0].term) {
+            fork.early = None;
+        }
+        let Some(expand) = expand else {
             return self.discharge(&mut pair, locals, path, fork);
         };
         // Two leaves and at most one independent sibling per side.
@@ -494,6 +500,25 @@ impl Dag<'_, '_, '_, '_> {
         second
     }
 
+    // Bypass the initial sequential probe only for two substantial
+    // operands. Bound these shortcuts across the whole proof, since
+    // eagerly unfolding every path through a shared DAG can be exponential.
+    fn early_pair(&mut self, root: ExprId, fork: Fork<'_>) -> R<bool> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let exprs = self.k.exprs;
+        if let Some(remaining) = fork.early
+            && remaining.load(Relaxed) != 0
+            && let Some((_, [a, b])) = self.operands(root)?
+            && exprs.get(a, self.k.b)?.depth() >= PREMISE_DEPTH
+            && exprs.get(b, self.k.b)?.depth() >= PREMISE_DEPTH
+        {
+            return Ok(remaining
+                .try_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+                .is_ok());
+        }
+        Ok(false)
+    }
+
     fn check_application(
         &mut self,
         parent: Option<&Spine<'_>>,
@@ -506,8 +531,10 @@ impl Dag<'_, '_, '_, '_> {
         // Source size is an early hint only. A compact proof can earn
         // the full team by doing expensive work in this same graph.
         let probe = match parent {
-            Some(_) => self.k.exprs.get(end, self.k.b)?.is_application(),
-            None => !fork.large && self.k.steps < ARGUMENT_WORK,
+            Some(_) => {
+                self.k.exprs.get(end, self.k.b)?.is_application() && !self.early_pair(end, fork)?
+            }
+            None => fork.early.is_none() && self.k.steps < ARGUMENT_WORK,
         };
         if probe {
             let saved = self.k.limit;

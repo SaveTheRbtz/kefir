@@ -919,6 +919,14 @@ fn both_application_premises_must_finish_in_the_original_scope() {
             })
             .collect();
     }
+    // Each layer reuses both previous proofs. Opening all paths through
+    // this small DAG would turn a linear check into an exponential one.
+    let (mut x, mut y) = (nodes[0], nodes[1]);
+    for _ in 0..32 {
+        let half = apply(5, x);
+        (x, y) = (y, apply(half, y));
+    }
+    let shared_chain = (x, y);
     let select = apply(12, 3);
     let l = apply(5, nodes[0]);
     let r = apply(5, nodes[1]);
@@ -1007,7 +1015,12 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     let mut file = fixture_file("arguments");
     use Split::*;
     for (f, left, right, binder, expected, split) in [
-        (5, nodes[0], nodes[1], None, "accept", Pair),
+        (5, nodes[0], nodes[1], None, "accept", Nested),
+        (5, nodes[0], 2, None, "accept", Nested),
+        (5, 2, nodes[1], None, "accept", Nested),
+        (5, shared_chain.0, shared_chain.1, None, "accept", Shared),
+        (5, diamond.0, nodes[1], None, "accept", Overlap),
+        (5, nodes[0], diamond.0, None, "accept", Overlap),
         (both, 6, 2, Some(1), "accept", Pair),
         (early_diamond, 6, 2, Some(1), "accept", Shared),
         (bad_diamond, 6, 2, Some(1), "reject", Shared),
@@ -1099,6 +1112,7 @@ fn a_compact_proof_can_expose_a_second_premise_during_inference() {
 enum Split {
     Inline,
     Pair,
+    Overlap,
     Shared,
     Dependent,
     Nested,
@@ -1132,6 +1146,9 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
             let hits = forks["hits"].as_u64().unwrap();
             let misses = forks["misses"].as_u64().unwrap();
             if split {
+                if mode == Split::Overlap {
+                    assert_eq!(hits + misses, 1, "repeated a sibling below the join");
+                }
                 if mode == Split::Shared {
                     assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
                 }

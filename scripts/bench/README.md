@@ -412,11 +412,11 @@ The experimental build matched the Arena verdicts but used 973.11 and
 
 ### Sharing within a proof
 
-The [scheduler](../../src/check/environment/frozen.rs) offers queued suffixes
-before checking their predecessors. A worker with other tasks ready to steal
-keeps checking locally. The same pool [checks independent arguments](../../src/check/environment/kernel/dag/typing.rs)
-under lambdas and lets. A stolen branch reopens the checked scope in its own
-graph. The parent checks common premises once and joins both results.
+Workers [claim one declaration at a time](../../src/check/environment/frozen/pipeline.rs).
+Within a large proof, [nested argument pairs](../../src/check/environment/kernel/dag/typing.rs)
+can skip the initial sequential probe up to twice the pool size in total.
+Recognized overlaps use the ordinary probe after factoring out shared premises.
+Expensive checks can still split later. Only a thief opens a private graph.
 
 [Production runs](evidence/recursive-proofs.csv) matched all 514 Arena
 outcomes. Each revision used its own native PGO and fat LTO build.
