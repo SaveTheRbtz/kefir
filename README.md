@@ -16,13 +16,16 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `8b66af3`
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 514/514 | **15.5 ± 0.7** | 1,020.7 ± 5.7 | 7.00 |
+| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **16.3 ± 0.4** | 781.2 ± 14.6 | 4.99 |
 | [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **16.3 ± 0.1** | 537.2 ± 0.7 | 3.96 |
 | [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/74f23480eb95d0f3575c20da34e2b0a222f44998) | 1/1 | **11.6 ± 0.2** | 435.9 ± 11.0 | 4.30 |
 | [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **11.1 ± 0.3** | 656.6 ± 18.3 | 4.92 |
+| [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **9.6 ± 0.2** | 501.3 ± 5.5 | 3.02 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.3 ± 0.4** | 735.2 ± 1.1 | 3.55 |
+| [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.56 ± 0.05** | 569.4 ± 3.7 | 4.41 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **7.7 ± 0.3** | 399.2 ± 12.5 | 6.14 |
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **3.7 ± 0.1** | 228.3 ± 1.9 | 3.44 |
-| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **3.6 ± <0.05** | 202.6 ± 1.0 | 3.57 |
+| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **3.56 ± 0.04** | 202.6 ± 1.0 | 3.57 |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)

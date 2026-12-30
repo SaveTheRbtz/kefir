@@ -67,6 +67,7 @@ class Publish(unittest.TestCase):
         self.assertEqual(zen3.totals({"a": {0: dict(status="timeout", input="same")}}), (0, []))
         self.assertEqual(zen3.totals({"a": {0: dict(accepted(40), outcomes={"decline": 1})}}), (0, []))
         self.assertEqual(zen3.estimate([3.5]), "3.5")
+        self.assertEqual(zen3.estimate([3.50, 3.51, 3.52, 3.51]), "3.51 ± 0.01")
         self.assertEqual(zen3.estimate([900, None]), "—")
         for row in self.data["runs"]:
             if row["group"] == "ns":

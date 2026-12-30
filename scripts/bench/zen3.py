@@ -210,11 +210,11 @@ def estimate(values):
     if not values or None in values:
         return "—"
     mean, _, ci = sample(values)
-    result = f"{mean:,.1f}"
-    if ci:
-        radius = ci[1] - mean
-        result += f" ± {radius:,.1f}" if radius >= .05 else " ± <0.05"
-    return result
+    if not ci:
+        return f"{mean:,.1f}"
+    radius = ci[1] - mean
+    digits = 2 if radius < .05 else 1
+    return f"{mean:,.{digits}f} ± {radius:,.{digits}f}"
 
 
 def render(data):

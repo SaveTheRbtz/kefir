@@ -475,6 +475,222 @@
       "judgment_sha256": "5082a402c4166b5963927fba784514a7f85194d151c8c6c4b729ce14e959ae9f"
     },
     {
+      "utc": "2026-12-30T22:21:22.688515+00:00",
+      "seconds": 9.72521560000314,
+      "peak": 3149643776,
+      "sampled_peak": 3129434112,
+      "median": 2245062656,
+      "samples": 195,
+      "period": 0.05,
+      "max_gap": 0.06692040000052657,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "528950",
+        "accounting": {
+          "input_bytes": "4067299413",
+          "records": "72273548",
+          "work_charged": "18188547576",
+          "peak_live_capacity_bytes": "2488140522"
+        }
+      },
+      "instructions": 497238839755,
+      "switches": 562624,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 163.984375,
+      "read_bytes": 4067299413,
+      "process_exit": 0,
+      "task": "formalchem",
+      "group": "library",
+      "block": 0,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4067299413,
+      "input": "47fc6f20cd868a1137c9d2a89e4c87a9281b1ad549868533a06e010d83f9f31f",
+      "report_sha256": "06b48e7032c6bd71c52d7909f62335b47df26c659c5acd25a99792c0c74326fc",
+      "judgment_sha256": "a5f7aba5628aed576825946d07adc1d57b6f6b49cda5c185abb31459c37e2e10"
+    },
+    {
+      "utc": "2026-12-30T22:21:32.475264+00:00",
+      "seconds": 9.565877599990927,
+      "peak": 3056459776,
+      "sampled_peak": 3016237056,
+      "median": 2214238208.0,
+      "samples": 192,
+      "period": 0.05,
+      "max_gap": 0.06326139999146108,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "528950",
+        "accounting": {
+          "input_bytes": "4067299413",
+          "records": "72273548",
+          "work_charged": "18522221420",
+          "peak_live_capacity_bytes": "2455480454"
+        }
+      },
+      "instructions": 503970267225,
+      "switches": 596183,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 159.28125,
+      "read_bytes": 4067299413,
+      "process_exit": 0,
+      "task": "formalchem",
+      "group": "library",
+      "block": 1,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4067299413,
+      "input": "47fc6f20cd868a1137c9d2a89e4c87a9281b1ad549868533a06e010d83f9f31f",
+      "report_sha256": "af4e6935dd3074e15cdac6bd76b6a31c15d9c88c54f96b43cd03ace388dc2ef7",
+      "judgment_sha256": "a5f7aba5628aed576825946d07adc1d57b6f6b49cda5c185abb31459c37e2e10"
+    },
+    {
+      "utc": "2026-12-30T22:21:42.104320+00:00",
+      "seconds": 9.52460199999041,
+      "peak": 3094560768,
+      "sampled_peak": 3065950208,
+      "median": 2161946624,
+      "samples": 191,
+      "period": 0.05,
+      "max_gap": 0.06398140000237618,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "528950",
+        "accounting": {
+          "input_bytes": "4067299413",
+          "records": "72273548",
+          "work_charged": "18557869027",
+          "peak_live_capacity_bytes": "2486009310"
+        }
+      },
+      "instructions": 504447461163,
+      "switches": 624003,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 159.421875,
+      "read_bytes": 4067299413,
+      "process_exit": 0,
+      "task": "formalchem",
+      "group": "library",
+      "block": 2,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4067299413,
+      "input": "47fc6f20cd868a1137c9d2a89e4c87a9281b1ad549868533a06e010d83f9f31f",
+      "report_sha256": "9f73e7baf9fd7b2823e83cbede4211934ce3a59d43bc00bba33568d7880014f4",
+      "judgment_sha256": "a5f7aba5628aed576825946d07adc1d57b6f6b49cda5c185abb31459c37e2e10"
+    },
+    {
+      "utc": "2026-12-30T22:21:51.693786+00:00",
+      "seconds": 9.703614099998958,
+      "peak": 3245232128,
+      "sampled_peak": 3203244032,
+      "median": 2324099072.0,
+      "samples": 194,
+      "period": 0.05,
+      "max_gap": 0.06307119999837596,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "528950",
+        "accounting": {
+          "input_bytes": "4067299413",
+          "records": "72273548",
+          "work_charged": "18343780049",
+          "peak_live_capacity_bytes": "2538725170"
+        }
+      },
+      "instructions": 499691561577,
+      "switches": 620908,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 159.203125,
+      "read_bytes": 4067299413,
+      "process_exit": 0,
+      "task": "formalchem",
+      "group": "library",
+      "block": 3,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4067299413,
+      "input": "47fc6f20cd868a1137c9d2a89e4c87a9281b1ad549868533a06e010d83f9f31f",
+      "report_sha256": "90951a5193c5d8c294901c1180601c4f4a29b3e0405da9f4be08120c219f2ef7",
+      "judgment_sha256": "a5f7aba5628aed576825946d07adc1d57b6f6b49cda5c185abb31459c37e2e10"
+    },
+    {
       "utc": "2026-12-30T22:20:27.585743+00:00",
       "seconds": 3.5800118000042858,
       "peak": 3814772736,
@@ -841,6 +1057,222 @@
       },
       "report_sha256": "a9e04dfb863ff7083c81fb7dab03fd5a5ed1be8b168d40c6986e5accae7c6d0f",
       "judgment_sha256": "9e66166155c39f3fcabb0e741e6f1a63ff16b021a47bf0058d0cdc24dcb864a2"
+    },
+    {
+      "utc": "2026-12-30T22:22:04.915112+00:00",
+      "seconds": 16.45946100000583,
+      "peak": 5356187648,
+      "sampled_peak": 5343440896,
+      "median": 2704769024.0,
+      "samples": 330,
+      "period": 0.05,
+      "max_gap": 0.06319559999974445,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "714729",
+        "accounting": {
+          "input_bytes": "6293302478",
+          "records": "111509209",
+          "work_charged": "28546849417",
+          "peak_live_capacity_bytes": "4986090056"
+        }
+      },
+      "instructions": 791007839076,
+      "switches": 765780,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 227.609375,
+      "read_bytes": 6293302478,
+      "process_exit": 0,
+      "task": "leanbio",
+      "group": "library",
+      "block": 0,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6293302478,
+      "input": "f6f00b95d1a2d887dfbcfe448b5d3ef4c3d3bfc8eb118ce5c83a10d14a618c5b",
+      "report_sha256": "959984c8ffa9b9a59518461323e6949438514e2c4753afe0df9c4c178ea54632",
+      "judgment_sha256": "f61dadf7457b74f737fb27d9757f9141063e318d9658e96b0c6dea400f579a21"
+    },
+    {
+      "utc": "2026-12-30T22:22:21.438728+00:00",
+      "seconds": 16.55844349999097,
+      "peak": 5122936832,
+      "sampled_peak": 5112922112,
+      "median": 2887184384,
+      "samples": 331,
+      "period": 0.05,
+      "max_gap": 0.06407359999138862,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "714729",
+        "accounting": {
+          "input_bytes": "6293302478",
+          "records": "111509209",
+          "work_charged": "28338217855",
+          "peak_live_capacity_bytes": "4831091944"
+        }
+      },
+      "instructions": 786362822601,
+      "switches": 751072,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 234.625,
+      "read_bytes": 6293302478,
+      "process_exit": 0,
+      "task": "leanbio",
+      "group": "library",
+      "block": 1,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6293302478,
+      "input": "f6f00b95d1a2d887dfbcfe448b5d3ef4c3d3bfc8eb118ce5c83a10d14a618c5b",
+      "report_sha256": "2c8eb8fc91d5838f397eadbefc4f5ed43ea5752f989a55860dd996e2362a1419",
+      "judgment_sha256": "f61dadf7457b74f737fb27d9757f9141063e318d9658e96b0c6dea400f579a21"
+    },
+    {
+      "utc": "2026-12-30T22:22:38.059318+00:00",
+      "seconds": 16.154733099989244,
+      "peak": 5087145984,
+      "sampled_peak": 5076299776,
+      "median": 2676502528,
+      "samples": 323,
+      "period": 0.05,
+      "max_gap": 0.0640614000003552,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "714729",
+        "accounting": {
+          "input_bytes": "6293302478",
+          "records": "111509209",
+          "work_charged": "28115465703",
+          "peak_live_capacity_bytes": "4790141076"
+        }
+      },
+      "instructions": 777009361051,
+      "switches": 675692,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 226.609375,
+      "read_bytes": 6293302478,
+      "process_exit": 0,
+      "task": "leanbio",
+      "group": "library",
+      "block": 2,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6293302478,
+      "input": "f6f00b95d1a2d887dfbcfe448b5d3ef4c3d3bfc8eb118ce5c83a10d14a618c5b",
+      "report_sha256": "0445649a9673185d0d474538c770156ce85fbe0ca3585814c684246fb32a754d",
+      "judgment_sha256": "f61dadf7457b74f737fb27d9757f9141063e318d9658e96b0c6dea400f579a21"
+    },
+    {
+      "utc": "2026-12-30T22:22:57.575360+00:00",
+      "seconds": 16.02192540001124,
+      "peak": 5172252672,
+      "sampled_peak": 5162553344,
+      "median": 2725474304,
+      "samples": 321,
+      "period": 0.05,
+      "max_gap": 0.06647870001324918,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "714729",
+        "accounting": {
+          "input_bytes": "6293302478",
+          "records": "111509209",
+          "work_charged": "27772011836",
+          "peak_live_capacity_bytes": "4887555140"
+        }
+      },
+      "instructions": 770560501552,
+      "switches": 736518,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 217.859375,
+      "read_bytes": 6293302478,
+      "process_exit": 0,
+      "task": "leanbio",
+      "group": "library",
+      "block": 3,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6293302478,
+      "input": "f6f00b95d1a2d887dfbcfe448b5d3ef4c3d3bfc8eb118ce5c83a10d14a618c5b",
+      "report_sha256": "d9093af826c7275c50f90f35c01ff5192a3b52ac13cd1cdb2bb57599ebbeb68e",
+      "judgment_sha256": "f61dadf7457b74f737fb27d9757f9141063e318d9658e96b0c6dea400f579a21"
     },
     {
       "utc": "2026-12-30T22:17:43.433715+00:00",
@@ -1857,6 +2289,374 @@
       "input": "37ad4b6add786eb56cc470d36fd0b75b4cf13395ad0d8323a491f574b280d08b",
       "report_sha256": "0c349613f87e827b7388f658d045f933be57177f7c0496105d79d777aa00b7bc",
       "judgment_sha256": "6253be3d8063e574c2bf9ee243db53cd119f641688729c1bd2e6242a43bd5988"
+    },
+    {
+      "utc": "2026-12-30T22:20:45.926102+00:00",
+      "seconds": 8.57868530000269,
+      "peak": 4617248768,
+      "sampled_peak": 4555571200,
+      "median": 3269066752.0,
+      "samples": 172,
+      "period": 0.05,
+      "max_gap": 0.07337549999647308,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 3
+      },
+      "report": {
+        "thinmatmul": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "146037",
+          "accounting": {
+            "input_bytes": "867406063",
+            "records": "15513564",
+            "work_charged": "2722497848",
+            "peak_live_capacity_bytes": "1093126636"
+          }
+        },
+        "thin-real": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "434656",
+          "accounting": {
+            "input_bytes": "3130549084",
+            "records": "55300653",
+            "work_charged": "10241097661",
+            "peak_live_capacity_bytes": "2078451135"
+          }
+        },
+        "thin-section": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "424133",
+          "accounting": {
+            "input_bytes": "2969044396",
+            "records": "52424676",
+            "work_charged": "9420130179",
+            "peak_live_capacity_bytes": "2034038995"
+          }
+        }
+      },
+      "instructions": 569558902130,
+      "switches": 104415,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 181.796875,
+      "read_bytes": 6966999543,
+      "process_exit": 0,
+      "task": "thinmatmul",
+      "group": "library",
+      "block": 0,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6966999543,
+      "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+      "members": {
+        "thinmatmul": {
+          "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+          "size": 867406063
+        },
+        "thin-real": {
+          "input": "72582c02586e14ccb704407afd77e6f81376ace95a44e2a4a82b2e984543dcbd",
+          "size": 3130549084
+        },
+        "thin-section": {
+          "input": "646e14c56d0cd0b0177f062e5309bd6e6902e235a9a74a40a8e86ee772d695e0",
+          "size": 2969044396
+        }
+      },
+      "report_sha256": "a08dbb057b9ef7b0c7989718fd312e66651b9b9f24f92916d6c85c98c6fc7c8e",
+      "judgment_sha256": "0666ef3504a1c6247ec0461c2eb3aed83de0c69a915e42397e65ebfc4c327249"
+    },
+    {
+      "utc": "2026-12-30T22:20:54.581266+00:00",
+      "seconds": 8.539892300002975,
+      "peak": 4735672320,
+      "sampled_peak": 4724920320,
+      "median": 3330482176,
+      "samples": 171,
+      "period": 0.05,
+      "max_gap": 0.0787694000027841,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 3
+      },
+      "report": {
+        "thinmatmul": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "146037",
+          "accounting": {
+            "input_bytes": "867406063",
+            "records": "15513564",
+            "work_charged": "2731631404",
+            "peak_live_capacity_bytes": "1071626556"
+          }
+        },
+        "thin-real": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "434656",
+          "accounting": {
+            "input_bytes": "3130549084",
+            "records": "55300653",
+            "work_charged": "10217033186",
+            "peak_live_capacity_bytes": "2177447947"
+          }
+        },
+        "thin-section": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "424133",
+          "accounting": {
+            "input_bytes": "2969044396",
+            "records": "52424676",
+            "work_charged": "9500150897",
+            "peak_live_capacity_bytes": "2048397099"
+          }
+        }
+      },
+      "instructions": 571027280178,
+      "switches": 110728,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 181.25,
+      "read_bytes": 6966999543,
+      "process_exit": 0,
+      "task": "thinmatmul",
+      "group": "library",
+      "block": 1,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6966999543,
+      "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+      "members": {
+        "thinmatmul": {
+          "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+          "size": 867406063
+        },
+        "thin-real": {
+          "input": "72582c02586e14ccb704407afd77e6f81376ace95a44e2a4a82b2e984543dcbd",
+          "size": 3130549084
+        },
+        "thin-section": {
+          "input": "646e14c56d0cd0b0177f062e5309bd6e6902e235a9a74a40a8e86ee772d695e0",
+          "size": 2969044396
+        }
+      },
+      "report_sha256": "621fbd4bd3f2a6e68c8fed8d3637e9e9c65a80a43bfac36c4d1670cdbdc1e263",
+      "judgment_sha256": "0666ef3504a1c6247ec0461c2eb3aed83de0c69a915e42397e65ebfc4c327249"
+    },
+    {
+      "utc": "2026-12-30T22:21:03.180675+00:00",
+      "seconds": 8.590645199990831,
+      "peak": 4637642752,
+      "sampled_peak": 4611051520,
+      "median": 3267235840.0,
+      "samples": 172,
+      "period": 0.05,
+      "max_gap": 0.07163579999178182,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 3
+      },
+      "report": {
+        "thinmatmul": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "146037",
+          "accounting": {
+            "input_bytes": "867406063",
+            "records": "15513564",
+            "work_charged": "2731558197",
+            "peak_live_capacity_bytes": "1105199888"
+          }
+        },
+        "thin-real": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "434656",
+          "accounting": {
+            "input_bytes": "3130549084",
+            "records": "55300653",
+            "work_charged": "10255128749",
+            "peak_live_capacity_bytes": "2171612175"
+          }
+        },
+        "thin-section": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "424133",
+          "accounting": {
+            "input_bytes": "2969044396",
+            "records": "52424676",
+            "work_charged": "9409794878",
+            "peak_live_capacity_bytes": "1973302787"
+          }
+        }
+      },
+      "instructions": 570885810349,
+      "switches": 106402,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 185.015625,
+      "read_bytes": 6966999543,
+      "process_exit": 0,
+      "task": "thinmatmul",
+      "group": "library",
+      "block": 2,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6966999543,
+      "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+      "members": {
+        "thinmatmul": {
+          "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+          "size": 867406063
+        },
+        "thin-real": {
+          "input": "72582c02586e14ccb704407afd77e6f81376ace95a44e2a4a82b2e984543dcbd",
+          "size": 3130549084
+        },
+        "thin-section": {
+          "input": "646e14c56d0cd0b0177f062e5309bd6e6902e235a9a74a40a8e86ee772d695e0",
+          "size": 2969044396
+        }
+      },
+      "report_sha256": "3e657da94ce62f3719a62bf41c50559f1012f553376533c61fc004191eb44710",
+      "judgment_sha256": "0666ef3504a1c6247ec0461c2eb3aed83de0c69a915e42397e65ebfc4c327249"
+    },
+    {
+      "utc": "2026-12-30T22:21:11.831639+00:00",
+      "seconds": 8.528346299994155,
+      "peak": 4701396992,
+      "sampled_peak": 4697047040,
+      "median": 3383508992,
+      "samples": 171,
+      "period": 0.05,
+      "max_gap": 0.07206630001019221,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 3
+      },
+      "report": {
+        "thinmatmul": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "146037",
+          "accounting": {
+            "input_bytes": "867406063",
+            "records": "15513564",
+            "work_charged": "2706830990",
+            "peak_live_capacity_bytes": "1109756896"
+          }
+        },
+        "thin-real": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "434656",
+          "accounting": {
+            "input_bytes": "3130549084",
+            "records": "55300653",
+            "work_charged": "10214417658",
+            "peak_live_capacity_bytes": "2135997967"
+          }
+        },
+        "thin-section": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "424133",
+          "accounting": {
+            "input_bytes": "2969044396",
+            "records": "52424676",
+            "work_charged": "9351032209",
+            "peak_live_capacity_bytes": "2051472863"
+          }
+        }
+      },
+      "instructions": 566077763169,
+      "switches": 106063,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 184.140625,
+      "read_bytes": 6966999543,
+      "process_exit": 0,
+      "task": "thinmatmul",
+      "group": "library",
+      "block": 3,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 6966999543,
+      "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+      "members": {
+        "thinmatmul": {
+          "input": "ad92572ee1012ec9799da4092e3a90f0a4e8068276a489a71e83290b033eedb9",
+          "size": 867406063
+        },
+        "thin-real": {
+          "input": "72582c02586e14ccb704407afd77e6f81376ace95a44e2a4a82b2e984543dcbd",
+          "size": 3130549084
+        },
+        "thin-section": {
+          "input": "646e14c56d0cd0b0177f062e5309bd6e6902e235a9a74a40a8e86ee772d695e0",
+          "size": 2969044396
+        }
+      },
+      "report_sha256": "f07a350f785d85f2cbaa098375f194b01070778db8f1cf76e94b79819a407cad",
+      "judgment_sha256": "0666ef3504a1c6247ec0461c2eb3aed83de0c69a915e42397e65ebfc4c327249"
     },
     {
       "utc": "2026-12-30T22:16:15.377840+00:00",
