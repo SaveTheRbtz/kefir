@@ -1,5 +1,6 @@
 //! One writer, one stable address range. The owner and a sealed view
-//! have independent bounds. A borrowed worker prefix owns no capacity.
+//! have independent bounds. A private branch appends after a sealed prefix
+//! using the same row IDs, without owning or copying the shared rows.
 use crate::resource::{Budget, ResourceError, charged::Charged};
 use ResourceError::Invariant;
 use std::{
@@ -133,7 +134,7 @@ enum Storage<T> {
 }
 struct Owner<T> {
     storage: Storage<T>,
-    cap: usize,
+    cap: usize, // Logical append limit, including any borrowed prefix.
     cut: usize,
 }
 pub(crate) struct Column<'a, T> {
@@ -177,12 +178,13 @@ impl<T> Column<'_, T> {
         T: Charged,
     {
         let Some(o) = &self.owner else { return 0 };
-        let overhead = match &o.storage {
-            Storage::Repair(_) | Storage::Heap(_) => Self::OWNER_BYTES,
-            _ => Self::GROW_OVERHEAD,
+        let (overhead, rows) = match &o.storage {
+            Storage::Repair(v) => (Self::OWNER_BYTES, v.capacity()),
+            Storage::Heap(_) => (Self::OWNER_BYTES, o.cap),
+            Storage::Mapped(_) => (Self::GROW_OVERHEAD, o.cap),
         };
         // Both charges were admitted by the same bounded storage ledger.
-        overhead + o.cap as u64 * T::BYTES as u64
+        overhead + rows as u64 * T::BYTES as u64
     }
     #[inline]
     fn tail(&self) -> Option<&Vec<T>> {
@@ -332,7 +334,7 @@ impl<T> Column<'_, T> {
         b.reserve(Self::OWNER_BYTES)?;
         view.owner = Some(Box::new(Owner {
             storage: Storage::Repair(Vec::new()),
-            cap: 0,
+            cap: end,
             cut: end,
         }));
         Ok(view)
@@ -383,17 +385,32 @@ impl<T> Column<'_, T> {
     where
         T: Charged,
     {
-        if let Some(o) = &mut self.owner
-            && let Storage::Repair(v) = &mut o.storage
-        {
-            b.grow_vec(v, n.saturating_sub(self.len))?;
-            o.cap = v.capacity();
-            return Ok(());
-        }
+        self.grow_with(b, n, Budget::next_capacity)
+    }
+
+    #[inline]
+    pub(super) fn grow_with(
+        &mut self,
+        b: &mut Budget,
+        n: usize,
+        next: impl FnOnce(usize, usize) -> Result<usize, ResourceError>,
+    ) -> Result<(), ResourceError>
+    where
+        T: Charged,
+    {
         if n <= self.capacity() {
             return Ok(());
         }
-        self.grow_to(b, Budget::next_capacity(self.capacity(), n)?)
+        if let Some(o) = &mut self.owner
+            && let Storage::Repair(v) = &mut o.storage
+        {
+            let size = next(v.capacity(), n - self.len)?;
+            let end = self.len.checked_add(size).ok_or(ResourceError::Counter)?;
+            b.grow_vec_to(v, size)?;
+            o.cap = end;
+            return Ok(());
+        }
+        self.grow_to(b, next(self.capacity(), n)?)
     }
 
     /// Published columns start in stable storage. Only a private graph
@@ -426,7 +443,7 @@ impl<T> Column<'_, T> {
         Ok(self.allocation() - before)
     }
 
-    pub(super) fn grow_to(&mut self, b: &mut Budget, n: usize) -> Result<(), ResourceError>
+    fn grow_to(&mut self, b: &mut Budget, n: usize) -> Result<(), ResourceError>
     where
         T: Charged,
     {
@@ -682,8 +699,12 @@ mod tests {
         assert!(a.range_mut(511).is_none());
         a.owned().unwrap().truncate(512);
         a.grow(&mut b, 514).unwrap();
-        assert_eq!(a.capacity(), 8);
+        assert_eq!(a.capacity(), 512 + 8);
         a.extend_from_slice(&[42, 43]);
+        let mut full = Budget::with_limit(0);
+        assert_eq!(a.grow(&mut full, 521), Err(ResourceError::Storage));
+        assert_eq!(a.capacity(), 520);
+        assert_eq!(a.range(512..514), Some(&[42, 43][..]));
         z.grow(&mut b, 513).unwrap();
         z.push(97);
         z.resize(516, 98);

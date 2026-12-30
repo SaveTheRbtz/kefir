@@ -108,7 +108,7 @@ impl Dag<'_, '_, '_, '_> {
         self.k.enter()?;
         let mark = self.next_local;
         let result = (|| match (self.node(a), self.node(b)) {
-            (Node::App(f, x, _), Node::App(g, y, _)) if f == g && x.len == y.len => {
+            (Node::App(f, x), Node::App(g, y)) if f == g && x.len == y.len => {
                 self.k.steps_by(u64::from(x.len))?;
                 for i in 0..x.len {
                     if !self.identical(self.arg(x, i), self.arg(y, i), seen, bytes)? {
@@ -248,10 +248,14 @@ impl Dag<'_, '_, '_, '_> {
         }
         self.check_pair(pair, env, path, fork)?;
         let ty = self.body(s, x)?;
-        let Node::Pi(_, t) = self.node(ty) else {
+        let Node::Pi(right, t) = self.node(ty) else {
             return no();
         };
-        self.body(t, y).map(Some)
+        let result = self.body(t, y)?;
+        // Both premises succeeded. Record only identities from this graph.
+        self.info_mut(x).remember_check(pair[0].domain);
+        self.info_mut(y).remember_check(right);
+        Ok(Some(result))
     }
 
     fn pair(
@@ -272,13 +276,13 @@ impl Dag<'_, '_, '_, '_> {
             && self.k.steps >= ARGUMENT_WORK
             && let Some(ty) = self.shared_parameters(f, expected)?
         {
-            self.info_mut(f)?.verify(ty);
+            self.info_mut(f).verify(ty);
             ty
         } else if let Some((path, fork)) = context
             && (fork.large || self.k.steps >= ARGUMENT_WORK)
             && let Some(ty) = self.infer_prefix(f, prefix, locals, path, fork)?
         {
-            self.info_mut(f)?.verify(ty);
+            self.info_mut(f).verify(ty);
             ty
         } else {
             self.infer(f)?
@@ -321,8 +325,29 @@ impl Dag<'_, '_, '_, '_> {
         }
     }
 
-    // Normally offer just the two current premises. Look through a
-    // diamond before forking so both parents can use one checked leaf.
+    // Look one application past each child for a shared subproof. This
+    // is only a hint to expand those two paths. The domain and all other
+    // premises still have to be established in the current graph.
+    fn shared_application(&mut self, a: [ExprId; 2], b: [ExprId; 2]) -> R<Option<[usize; 2]>> {
+        for (i, x) in a.into_iter().enumerate() {
+            let Some((_, left)) = self.operands(x)? else {
+                continue;
+            };
+            for (j, y) in b.into_iter().enumerate() {
+                if let Some((_, right)) = self.operands(y)? {
+                    for term in left {
+                        if right.contains(&term)
+                            && self.k.exprs.get(term, self.k.b)?.is_application()
+                        {
+                            return Ok(Some([i, j]));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn check_pair(
         &mut self,
         mut pair: [Goal; 2],
@@ -330,21 +355,38 @@ impl Dag<'_, '_, '_, '_> {
         path: &Spine<'_>,
         fork: Fork<'_>,
     ) -> R<()> {
-        let overlap = matches!(
-            (self.operands(pair[0].term)?, self.operands(pair[1].term)?),
-            (Some((_, a)), Some((_, b))) if a.iter().any(|x| b.contains(x))
-        );
-        if !overlap {
+        let (Some((_, a)), Some((_, b))) =
+            (self.operands(pair[0].term)?, self.operands(pair[1].term)?)
+        else {
             return self.discharge(&mut pair, locals, path, fork);
-        }
-        let mut jobs = [pair[0]; 4];
+        };
+        let expand = if a.iter().any(|x| b.contains(x)) {
+            [None; 2]
+        } else if let Some(indices) = self.shared_application(a, b)? {
+            indices.map(Some)
+        } else {
+            return self.discharge(&mut pair, locals, path, fork);
+        };
+        // Two leaves and at most one independent sibling per side.
+        let mut jobs = [pair[0]; 6];
         let mut count = 0;
-        for parent in &mut pair {
+        for (parent, index) in pair.iter_mut().zip(expand) {
             parent.domain = self.domain(*parent, locals)?;
-            let Some(children) = self.children(parent.term, locals, parent.domain)? else {
+            let Some(mut children) = self.children(parent.term, locals, parent.domain)? else {
                 return self.discharge(&mut pair, locals, path, fork);
             };
-            for child in children {
+            let sibling = if let Some(i) = index {
+                let child = children[i];
+                let Some(inner) = self.children(child.term, locals, child.domain)? else {
+                    return self.discharge(&mut pair, locals, path, fork);
+                };
+                let sibling = children[1 - i];
+                children = inner;
+                Some(sibling)
+            } else {
+                None
+            };
+            for child in children.into_iter().chain(sibling) {
                 if jobs[..count]
                     .iter()
                     .any(|g| g.term == child.term && g.domain == child.domain)
@@ -548,7 +590,8 @@ impl Dag<'_, '_, '_, '_> {
             if !follow {
                 self.check_pair(pair, env, path, fork)?;
             }
-            let x = if follow || !tail.ignores_innermost_binder() {
+            let needs_a = follow || !tail.ignores_innermost_binder();
+            let x = if needs_a {
                 self.eval(a.term, env, NONE)?
             } else {
                 a.domain
@@ -568,6 +611,12 @@ impl Dag<'_, '_, '_, '_> {
             let actual = self.body(t, y)?;
             self.require_type_equal(actual, expected)?;
             if !follow {
+                if needs_a {
+                    self.info_mut(x).remember_check(a.domain);
+                }
+                if needs_b {
+                    self.info_mut(y).remember_check(right);
+                }
                 return Ok(());
             }
             root = b.term;
@@ -786,6 +835,10 @@ impl Dag<'_, '_, '_, '_> {
         if expected == NONE {
             return no();
         }
+        let info = self.info(t);
+        if info.ty() == NONE && info.checked_against(expected) {
+            return Ok(());
+        }
         self.derive::<true>(t, expected).map(|_| ())
     }
 
@@ -799,7 +852,7 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         };
         let ty = self.mk(Node::Fun(domain, scope))?;
-        self.info_mut(t)?.verify(ty);
+        self.info_mut(t).verify(ty);
         Ok(ty)
     }
 
@@ -824,12 +877,6 @@ impl Dag<'_, '_, '_, '_> {
     #[inline(never)]
     fn derive_uncached<const VERIFY: bool>(&mut self, t: Id, expected: Id, prior: Id) -> R<Id> {
         if prior == CHECKED_LAMBDA {
-            // This checked lambda has no intrinsic type yet. A second
-            // check against its exact expectation needs no synthetic Pi.
-            // Neither known() nor infer() may consume this receipt.
-            if VERIFY && expected != NONE && self.info(t).whnf == (TYPED_BIT | expected) {
-                return Ok(CHECKED_LAMBDA);
-            }
             let ty = self.checked_lambda_type(t)?;
             if VERIFY && expected != NONE && ty != expected {
                 self.verify_equal(ty, expected)?;
@@ -843,9 +890,9 @@ impl Dag<'_, '_, '_, '_> {
         self.k.leave();
         let ty = result?;
         if VERIFY {
-            self.info_mut(t)?.verify(ty);
+            self.info_mut(t).verify(ty);
         } else {
-            self.info_mut(t)?.remember(ty);
+            self.info_mut(t).remember(ty);
         }
         Ok(ty)
     }
@@ -914,7 +961,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.mk(Node::Const(nat, 0))?
             }
             Node::Lit(e) => self.literal_type(e)?,
-            Node::App(f, args, _) => self.applied_type::<VERIFY>(f, args, expected)?,
+            Node::App(f, args) => self.applied_type::<VERIFY>(f, args, expected)?,
             Node::Pi(domain, scope) => {
                 let dt = self.derive::<VERIFY>(domain, NONE)?;
                 let u = self.require_sort::<VERIFY>(dt)?;
@@ -934,11 +981,7 @@ impl Dag<'_, '_, '_, '_> {
                         // A comparison can be the last use. Preserve
                         // any previously established intrinsic identity.
                         return if self.info(t).inferred == NONE {
-                            // Lambda rows cannot hold programs. Normalization
-                            // can overwrite this optional receipt at any time.
-                            if self.info(t).whnf == NONE {
-                                self.info_mut(t)?.whnf = TYPED_BIT | expected;
-                            }
+                            self.info_mut(t).remember_check(expected);
                             Ok(CHECKED_LAMBDA)
                         } else {
                             self.mk(Node::Fun(domain, scope))
@@ -958,7 +1001,7 @@ impl Dag<'_, '_, '_, '_> {
                     && matches!(self.node(result), Node::Const(..) | Node::Sort(_))
                     && self.info(ty).whnf == NONE
                 {
-                    self.info_mut(ty)?.whnf = TYPED_BIT | result;
+                    self.info_mut(ty).whnf = TYPED_BIT | result;
                 }
                 ty
             }
@@ -1390,10 +1433,10 @@ impl Dag<'_, '_, '_, '_> {
             // Keep known-only premises separate from checked originals.
             if VERIFY {
                 if self.info(field).ty() == NONE {
-                    self.info_mut(field)?.verify(domain);
+                    self.info_mut(field).verify(domain);
                 }
             } else {
-                self.info_mut(field)?.remember(domain);
+                self.info_mut(field).remember(domain);
             }
             ty = self.open_codomain(range, field)?;
         }
@@ -1566,7 +1609,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     let constant = d.eval(const_prop, 0, NONE).unwrap();
     d.check(constant, expected).unwrap();
     assert_eq!(d.info(constant).inferred, CHECKED_LAMBDA);
-    // Overwriting an optional receipt with a real WHNF cannot grant
+    // The exact check and the WHNF are independent. Neither can grant
     // the expected type to a later inference.
     assert_eq!(d.whnf(constant).unwrap(), constant);
     d.k.depth = MAX_DEPTH;
@@ -1637,9 +1680,9 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         let bad = d.eval(e, 0, NONE).unwrap();
         // Simulate misleading conversion facts without performing conversion
         // on an ill-typed source. Both bad operands would be discarded.
-        d.info_mut(bad).unwrap().remember(t);
-        d.info_mut(bad).unwrap().whnf = p;
-        d.info_mut(bad).unwrap().reduction = p;
+        d.info_mut(bad).remember(t);
+        d.info_mut(bad).whnf = p;
+        d.info_mut(bad).reduction = p;
         assert!(matches!(
             d.check(bad, t),
             Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
@@ -1737,6 +1780,33 @@ fn refilling_interrupted_comparison_scratch_reuses_its_reservation() {
 
 #[cfg(test)]
 #[test]
+fn a_joined_check_only_answers_its_exact_goal() {
+    with_empty(|d| {
+        let p = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let ty = d.infer(p).unwrap();
+        let u = d.infer(ty).unwrap();
+        let expected = d.mk(Node::Ascribed(u, ty)).unwrap();
+        let term = d.mk(Node::Ascribed(ty, p)).unwrap();
+        let blank = d.info(term);
+        // A child checked term against a convertible but distinct type.
+        d.info_mut(term).remember_check(expected);
+        d.check(term, expected).unwrap();
+        assert_eq!(d.info(term).known(), NONE);
+        assert!(d.check(term, p).is_err());
+        assert_eq!(d.infer(term).unwrap(), ty);
+
+        // An unencodable domain must never alias a smaller ID or NONE.
+        for domain in [NONE >> 2, 1 << 30, NONE] {
+            let mut info = blank;
+            info.remember_check(domain);
+            assert_eq!(info.first, NONE);
+            assert!(!info.checked_against(domain));
+        }
+    });
+}
+
+#[cfg(test)]
+#[test]
 fn only_incomplete_search_can_retry_a_missed_type_equation() {
     with_empty(|d| {
         let prop = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
@@ -1760,7 +1830,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
             Err(KErr::Unsupported)
         ));
         assert!(d.scratch_bytes > 0);
-        assert!(d.h.equal_pairs[0].is_empty());
+        assert_eq!(d.info(proxy).first, NONE);
 
         // Pay for the previous lookup. A retry cannot extend the
         // enclosing allowance or publish the interrupted comparison.
@@ -1773,7 +1843,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         ));
         d.k.restore_limit(saved);
         assert!(!d.finishing);
-        assert!(d.h.equal_pairs[0].is_empty());
+        assert_eq!(d.info(proxy).first, NONE);
         assert_eq!(d.scratch_bytes, scratch);
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live + scratch);
         assert_eq!(d.h.source[&key], prop);
@@ -1782,7 +1852,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         d.require_type_equal(prop, proxy).unwrap();
         assert_eq!(d.scratch_bytes, scratch);
         assert!(d.misses.is_empty());
-        assert!(d.h.equal_pairs[0].contains_key(&(prop, proxy)));
+        assert_eq!(d.info(proxy).first, prop << 2);
         assert_eq!(
             d.k.b.snapshot().live_capacity_bytes,
             live + scratch + (d.reserved - graph)

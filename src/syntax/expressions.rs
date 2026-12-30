@@ -799,18 +799,43 @@ impl SyntaxSpan<'_> {
 
 /// O(1) declaration-entry snapshot of node/escape and side-payload frontiers.
 /// Never exchange between stores or reuse after discarding below its frontier.
-#[derive(Clone, Copy)]
-pub(crate) struct Watermark {
-    nodes: usize,
-    extra_operands: usize,
-    level_lists: usize,
-    lets: usize,
-    bytes: usize,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Watermark<T = usize> {
+    nodes: T,
+    extra_operands: T,
+    level_lists: T,
+    lets: T,
+    bytes: T,
 }
 
 impl Watermark {
-    pub(crate) fn expression_end(&self) -> usize {
-        self.nodes
+    // Published jobs already require a 32-bit expression end. Keep local
+    // rollback positions full-width, including one past the last valid ID.
+    pub(crate) fn compact(self) -> Result<Watermark<u32>, ResourceError> {
+        let narrow = |n| u32::try_from(n).map_err(|_| ResourceError::Storage);
+        Ok(Watermark {
+            nodes: narrow(self.nodes)?,
+            extra_operands: narrow(self.extra_operands)?,
+            level_lists: narrow(self.level_lists)?,
+            lets: narrow(self.lets)?,
+            bytes: narrow(self.bytes)?,
+        })
+    }
+}
+
+impl Watermark<u32> {
+    pub(crate) fn expression_end(self) -> usize {
+        self.nodes as usize
+    }
+
+    pub(crate) fn expand(self) -> Watermark {
+        Watermark {
+            nodes: self.expression_end(),
+            extra_operands: self.extra_operands as usize,
+            level_lists: self.level_lists as usize,
+            lets: self.lets as usize,
+            bytes: self.bytes as usize,
+        }
     }
 }
 
@@ -831,7 +856,7 @@ impl Expressions {
         self.nodes.len()
     }
     pub(crate) fn is_unused(&self) -> bool {
-        self.nodes.len() == 0
+        self.len() == 0
     }
     pub(crate) fn watermark(&self) -> Watermark {
         Watermark {
@@ -976,7 +1001,7 @@ impl Expressions {
         // The budget helper has no charges/events when capacity suffices.
         // Keep that predicate at the caller to avoid its growth-path frame on
         // ordinary appends; every actual growth still uses the same helper.
-        if !nodes::has_room(&self.nodes, required) {
+        if required > self.nodes.capacity() {
             nodes::grow(budget, &mut self.nodes, required)?;
         }
         if first {
@@ -1093,7 +1118,7 @@ impl Expressions {
         }
         let limit = self
             .nodes
-            .limit()
+            .capacity()
             .min(self.extra_bases.capacity().saturating_mul(OPERAND_BLOCK))
             .min(u32::MAX as usize);
         let end =
@@ -1158,7 +1183,7 @@ impl Expressions {
         if depth < RANGE_ONLY_DEPTH - 1
             && !slot.is_multiple_of(OPERAND_BLOCK)
             && slot < u32::MAX as usize
-            && nodes::has_room(&self.nodes, slot + 1)
+            && slot < self.nodes.capacity()
         {
             self.push_masked_app(a, b, x, y, depth);
             return Ok(ExprId(slot as u32));
@@ -1506,6 +1531,9 @@ crate::resource::charged::charged! {
 
 impl Expressions {
     pub(crate) fn freeze_into(&mut self, view: &mut Self) -> Option<()> {
+        if self.is_unused() {
+            return None;
+        }
         self.nodes.freeze_into(&mut view.nodes)?;
         self.extra_bases.freeze_into(&mut view.extra_bases)?;
         self.extra_operands.freeze_into(&mut view.extra_operands)?;
@@ -1564,6 +1592,24 @@ impl Expressions {
 mod repair_tests {
     use super::*;
     use crate::syntax::names::Names;
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn published_bounds_never_wrap() {
+        let mut empty = Expressions::default();
+        assert!(empty.freeze_into(&mut Expressions::default()).is_none());
+        let end = u32::MAX as usize;
+        let mut mark = Watermark {
+            nodes: end,
+            extra_operands: end - 1,
+            level_lists: end - 2,
+            lets: end - 3,
+            bytes: end - 4,
+        };
+        assert_eq!(mark.compact().unwrap().expand(), mark);
+        mark.nodes += 1;
+        assert!(matches!(mark.compact(), Err(ResourceError::Storage)));
+    }
 
     #[test]
     fn isolated_repair_crosses_a_partial_operand_block() {

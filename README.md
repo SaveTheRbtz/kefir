@@ -156,11 +156,10 @@ storage per check in MiB (1,048,576 bytes). For example, `--memory=4096`
 allows 4 GiB per file. Zero restores the default. Allow for concurrent
 files, stacks and allocator overhead when choosing a limit.
 
-All workers share the limit. Under pressure Kefir releases
-idle caches and can pause input. It retries unfinished proofs together
-when space permits. Even a proof that needs the remaining memory to
-itself can split independent work across CPUs. Completed judgments stay
-verified and reading continues from the same input position.
+All workers share the limit. Under pressure Kefir drops source indexes
+before retiring idle graphs and can pause input. It retries unfinished
+proofs together when space permits. A final isolated retry uses one graph
+to avoid duplicating subproofs. Completed judgments stay verified.
 [How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
 For library callers, `Run::check_file` rewinds regular files. `Run::check`

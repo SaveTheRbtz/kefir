@@ -942,6 +942,15 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     // The same node is checked against P by merge and Prop by consume.
     let mixed = apply(13, nodes[0]);
     let different = apply(mixed, 2);
+    // One more independent application hides the shared proof.
+    let x = apply(l, nodes[0]);
+    let y = apply(r, nodes[1]);
+    let mut wrap = |term, extra| {
+        let half = apply(5, term);
+        apply(half, extra)
+    };
+    let hidden = (wrap(diamond.0, x), wrap(diamond.1, y));
+    let mismatch = wrap(different, y);
     // A local third argument keeps the final pair inline. Only the
     // earlier arguments of combine can account for a fork here.
     let good = apply(23, nodes[1]);
@@ -1017,6 +1026,8 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (select, l, r, None, "accept", Pair),
         (select, l, nodes[1], None, "reject", Pair),
         (5, diamond.0, diamond.1, None, "accept", Shared),
+        (5, hidden.0, hidden.1, None, "accept", Shared),
+        (5, hidden.0, mismatch, None, "reject", Pair),
         (5, invalid.0, invalid.1, None, "reject", Shared),
         // The same #0 is a proof in one branch and a proposition in the other.
         (5, nodes[0], 6, Some(1), "accept", Pair),

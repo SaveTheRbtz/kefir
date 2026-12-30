@@ -243,15 +243,24 @@ impl Environment<'_> {
         names: &Names,
         b: &mut Budget,
     ) -> Result<Option<ConstantSignature<'_>>, ResourceError> {
-        // Counts a requested environment lookup even when subsequent
-        // work/visibility/origin checks fail. Column-index reads are not events.
+        self.lookup_canonical(names.summary(name, b)?.canonical, before, formation, b)
+    }
+
+    // A canonical slot establishes identity only. Every caller, including
+    // a retained graph, must pass the current visibility check.
+    fn lookup_canonical(
+        &self,
+        key: u32,
+        before: usize,
+        formation: Option<Formation>,
+        b: &mut Budget,
+    ) -> Result<Option<ConstantSignature<'_>>, ResourceError> {
         b.observe(Event::EnvironmentLookups, 1);
         b.charge_work(1)?;
         self.check_visibility(before, formation)?;
-        let key = names.summary(name, b)?.canonical as usize;
         let encoded = self
             .by_name
-            .get(key)
+            .get(key as usize)
             .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
             .unwrap_or(0);
         if encoded == 0 || encoded as usize > before {

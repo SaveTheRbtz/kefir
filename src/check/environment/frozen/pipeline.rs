@@ -92,6 +92,17 @@ impl Reclaim for Queue {
         if state.failed {
             return Err(ResourceError::Invariant);
         }
+        // Retry the reservation after each disposable index. Only retire
+        // a graph once every parked worker has given up its index.
+        for w in state.workers.iter_mut().flatten() {
+            if let Some((index, bytes)) = w.retention.take_source() {
+                let mut storage = w.b.take_storage(bytes)?;
+                drop(state);
+                drop(index);
+                storage.release(bytes)?;
+                return Ok(Reclaimed::Released);
+            }
+        }
         let Some(w) = state
             .workers
             .iter_mut()
@@ -105,7 +116,7 @@ impl Reclaim for Queue {
             });
         };
         let mut cache = std::mem::take(&mut w.retention);
-        let mut storage = w.b.take_storage();
+        let mut storage = w.b.take_storage(w.b.snapshot().live_capacity_bytes)?;
         drop(state);
         cache.retire(&mut storage)?;
         caller.merge(storage).ok_or(ResourceError::Invariant)?;

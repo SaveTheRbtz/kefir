@@ -526,12 +526,14 @@ impl Budget {
         }
     }
 
-    // All storage of a parked worker belongs to its cache. Move that
-    // reservation with the cache so it can be freed outside the queue lock.
-    pub(crate) fn take_storage(&mut self) -> Self {
+    // Transfer the charge without refunding the pool until the detached
+    // allocation has actually been dropped outside the queue lock.
+    pub(crate) fn take_storage(&mut self, bytes: u64) -> Result<Self, ResourceError> {
+        let live = &mut self.snapshot.live_capacity_bytes;
+        *live = live.checked_sub(bytes).ok_or(ResourceError::Invariant)?;
         let mut cache = self.child();
-        cache.snapshot.live_capacity_bytes = std::mem::take(&mut self.snapshot.live_capacity_bytes);
-        cache
+        cache.snapshot.live_capacity_bytes = bytes;
+        Ok(cache)
     }
 
     /// Upper bounds for a private span that cannot interleave other charges.
@@ -1217,7 +1219,14 @@ fn released_peaks_do_not_exhaust_the_pool() {
             // A worker shortage leaves its peers free to finish.
             assert!(b.conflict().is_none());
         }
-        left.release(half).unwrap();
+        let before = b.pool().bytes.load(Relaxed);
+        let mut index = left.take_storage(1).unwrap();
+        assert_eq!(left.snapshot().live_capacity_bytes, half - 1);
+        assert_eq!(b.pool().bytes.load(Relaxed), before);
+        index.release(1).unwrap();
+        drop(index);
+        assert_eq!(b.pool().bytes.load(Relaxed), before + 1);
+        left.release(half - 1).unwrap();
         right.reserve(half).unwrap();
         right.release(half).unwrap();
         assert_eq!(b.conflict(), None);

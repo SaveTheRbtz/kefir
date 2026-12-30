@@ -91,7 +91,7 @@ impl Readback {
                     u32::try_from(self.levels.len()).map_err(|_| ResourceError::Counter)?,
                 )
             }
-            Node::App(f, xs, _) => {
+            Node::App(f, xs) => {
                 let mut f = self.quote(d, f)?;
                 for i in 0..xs.len {
                     let x = self.quote(d, d.arg(xs, i))?;

@@ -123,7 +123,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             tag = self.compile_delta(s, args.len)?;
             // A shorter call or an unfinished compilation cannot publish.
             if tag != NONE && self.info(h).whnf == NONE {
-                self.info_mut(h)?.whnf = tag;
+                self.info_mut(h).whnf = tag;
             }
         }
         let Some(start) = address(tag) else {
@@ -271,7 +271,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             *value = self.operand(self.h.code[pc + 1 + i], args)?;
         }
         if hint != NONE {
-            let hit = if let Node::App(head, span, _) = self.node(hint)
+            let hit = if let Node::App(head, span) = self.node(hint)
                 && head == f
                 && span.len as usize == n
                 && !matches!(self.node(f), Node::Lam(..))
@@ -479,7 +479,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 return Ok(None);
             }
             if prior == NONE {
-                self.info_mut(ty)?.whnf = SEEN_ONCE;
+                self.info_mut(ty).whnf = SEEN_ONCE;
                 return Ok(None);
             }
             let tag = self.compile_signature(s, args.len)?;
@@ -488,7 +488,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             }
             cache_event!(SignaturePlan, lookup(tag != UNSUPPORTED));
             if self.info(ty).whnf == SEEN_ONCE {
-                self.info_mut(ty)?.whnf = tag;
+                self.info_mut(ty).whnf = tag;
             }
         }
         let Some(sig) = self.signature(ty, args.len) else {

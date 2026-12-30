@@ -93,19 +93,17 @@ reservations, including the reader’s spare of up to one input buffer. A graph
 released before the input grows contributes only while it is live. Resident
 memory also depends on which pages are touched and on unmanaged allocations.
 
-The reader and workers can release idle evaluator caches. Only the reader
-waits for running workers to return space. If a worker still runs out, the
-reader pauses input, lets outstanding checks finish and releases its own
-caches. Subsequent universe checks walk their requested roots. They never
-need to reconstruct a summary of every expression in the file.
+The reader and workers reclaim one source index at a time from idle graphs,
+retrying the reservation after each release. Graph identities and verified
+types survive. If necessary they retire whole idle graphs. Only the reader
+waits for active workers. It can pause input and release its own caches.
 
 The same workers retry unfinished proofs before the earliest failure.
 The completion byte records a rounded estimate of the storage requested
 at refusal. The scheduler admits the oldest gap first and fills available
 space with other gaps. The shared budget checks every reservation.
-If a proof outgrows its estimate alongside another, its final attempt gets
-the remaining space to itself. Independent premises can use the whole
-team in either case. Verified proofs never run again.
+Only a final isolated attempt disables recursive forks, so private branches
+cannot duplicate the working set again. Verified proofs never run again.
 
 All attempts count toward the work limit. Workers post work in blocks of
 4,096 units or on larger charges. Joins include partial blocks.
@@ -202,9 +200,8 @@ files have separate budgets. In `managed_storage` and
 successful updates to the shared counter. Storage counts nonzero reservations
 only. Work includes partial blocks posted during joins. Graph evictions count
 released caches. `scheduler.storage_retries` counts additional attempts.
-`scheduler.storage_isolated` counts those scheduled without another retry.
-A proof running alone can still use multiple CPUs. A single gap might
-contribute both a shared and an isolated attempt.
+`scheduler.storage_isolated` counts final attempts that run alone with
+one graph. Earlier attempts can split proof premises across workers.
 
 ## Proof timelines
 
@@ -607,6 +604,9 @@ reuse. A source check can use an existing program to verify an operand
 recursively without retaining its value when no later domain or result uses
 it. A later value request builds the application once and keeps its verified
 type. Growth charges both tables until the old allocation is freed.
+
+Each [graph ID](../../src/check/environment/kernel/dag/heap.rs) indexes an
+immutable node and a mutable annotation in separate contiguous columns.
 [Private columns](../../src/syntax/column.rs) start as ordinary vectors.
 On Linux and 64-bit Windows they move to stable storage when they grow
 past 64 KiB. Published syntax always has a stable address.
@@ -617,7 +617,7 @@ annotations, bounded binding growth and a smaller index it needed
 8,625,220,036. Storing a reduction directly in the [value row](../../src/check/environment/kernel/dag/heap.rs)
 brought that to **8,457,447,916** at `aa164b3`. The last two runs created
 the same 147,200,438 rows. Only 45,709,065 needed a separate annotation
-in the final layout. These single measurements exclude input storage.
+at that revision. These single measurements exclude input storage.
 
 [Earlier storage experiments](https://github.com/SaveTheRbtz/kefir/blob/f53045b/scripts/bench/README.md#follow-up-on-table-growth)
 cover the original allocation refusals, forced evictions, checkpoints,

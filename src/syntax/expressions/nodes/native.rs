@@ -1,96 +1,8 @@
-//! Expression rows use the same stable columns as the other source tables.
-//! A private suffix has its own column so large repairs also grow by chunk.
 use super::super::StoredExpression;
 use crate::resource::{Budget, ResourceError};
 use crate::syntax::column::Column;
 
-type Rows = Column<'static, StoredExpression>;
-
-#[derive(Default)]
-pub(in crate::syntax::expressions) struct Nodes {
-    rows: Rows,
-    tail: Option<Box<Rows>>,
-}
-
-impl Nodes {
-    pub(in crate::syntax::expressions) fn freeze_into(&mut self, view: &mut Self) -> Option<()> {
-        if self.rows.is_empty() || self.tail.is_some() || view.tail.is_some() {
-            return None;
-        }
-        self.rows.freeze_into(&mut view.rows)
-    }
-    pub(in crate::syntax::expressions) fn repair_prefix(
-        &self,
-        end: usize,
-        b: &mut Budget,
-    ) -> Result<Self, ResourceError> {
-        if self.tail.is_some() {
-            return Err(ResourceError::Invariant);
-        }
-        let rows = self.rows.sealed_prefix(end)?;
-        b.charge_work(1)?;
-        b.reserve(size_of::<Rows>() as u64)?;
-        Ok(Self {
-            rows,
-            tail: Some(Box::default()),
-        })
-    }
-    pub(in crate::syntax::expressions) fn retire_repair(
-        self,
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        let tail = self.tail.ok_or(ResourceError::Invariant)?;
-        let bytes = tail.allocation() + size_of::<Rows>() as u64;
-        drop(tail);
-        b.release(bytes)
-    }
-    #[inline(always)]
-    pub(in crate::syntax::expressions) fn limit(&self) -> usize {
-        match &self.tail {
-            Some(tail) => self.rows.len() + tail.capacity(),
-            None => self.rows.capacity(),
-        }
-    }
-    #[inline(always)]
-    pub(in crate::syntax::expressions) fn len(&self) -> usize {
-        self.rows.len() + self.tail.as_ref().map_or(0, |t| t.len())
-    }
-    #[inline(always)]
-    pub(in crate::syntax::expressions) fn get(&self, index: usize) -> Option<&StoredExpression> {
-        self.rows
-            .get(index)
-            .or_else(|| self.tail.as_ref()?.get(index - self.rows.len()))
-    }
-    #[inline(always)]
-    pub(in crate::syntax::expressions) fn push(&mut self, node: StoredExpression) {
-        self.tail
-            .as_deref_mut()
-            .unwrap_or(&mut self.rows)
-            .push(node);
-    }
-    pub(in crate::syntax::expressions) fn truncate(&mut self, len: usize) {
-        match &mut self.tail {
-            Some(tail) => tail.truncate(
-                len.checked_sub(self.rows.len())
-                    .expect("truncate of published nodes"),
-            ),
-            None => self.rows.truncate(len),
-        }
-    }
-}
-
-impl std::ops::Index<usize> for Nodes {
-    type Output = StoredExpression;
-    #[inline(always)]
-    fn index(&self, index: usize) -> &StoredExpression {
-        self.get(index).expect("node index in range")
-    }
-}
-
-#[inline(always)]
-pub(in crate::syntax::expressions) fn has_room(nodes: &Nodes, required: usize) -> bool {
-    required <= nodes.limit()
-}
+pub(in crate::syntax::expressions) type Nodes = Column<'static, StoredExpression>;
 
 #[inline(never)]
 pub(in crate::syntax::expressions) fn grow(
@@ -98,14 +10,7 @@ pub(in crate::syntax::expressions) fn grow(
     nodes: &mut Nodes,
     required: usize,
 ) -> Result<(), ResourceError> {
-    let (rows, n) = match &mut nodes.tail {
-        Some(tail) => (tail.as_mut(), required.saturating_sub(nodes.rows.len())),
-        None => (&mut nodes.rows, required),
-    };
-    if n <= rows.capacity() {
-        return Ok(());
-    }
-    rows.grow_to(budget, super::next_capacity(rows.capacity(), n)?)
+    nodes.grow_with(budget, required, super::next_capacity)
 }
 
 #[cfg(all(test, target_pointer_width = "64"))]
@@ -129,12 +34,12 @@ mod tests {
         let mut writer = Nodes::default();
         grow(&mut budget, &mut writer, CHUNK).unwrap();
         writer.push(row(7));
-        let original = writer.rows.as_ptr();
+        let original = writer.as_ptr();
         let mut reader = Nodes::default();
         writer.freeze_into(&mut reader).unwrap();
-        let base = reader.rows.as_ptr();
+        let base = reader.as_ptr();
         assert_eq!(base, original);
-        assert_eq!(base, writer.rows.as_ptr());
+        assert_eq!(base, writer.as_ptr());
         assert!(reader.freeze_into(&mut Nodes::default()).is_none());
         assert!(grow(&mut child, &mut reader, 2).is_err());
         assert!(catch_unwind(AssertUnwindSafe(|| writer.truncate(0))).is_err());
@@ -144,7 +49,7 @@ mod tests {
                 assert!(reader.get(1).is_none());
             });
             grow(&mut budget, &mut writer, CHUNK + 1).unwrap();
-            assert_eq!(base, writer.rows.as_ptr());
+            assert_eq!(base, writer.as_ptr());
             for i in 1..=CHUNK {
                 writer.push(row(i as u32));
             }
@@ -162,13 +67,12 @@ mod tests {
     fn small_store_reuses_one_mapping_and_respects_each_frontier() {
         let mut budget = Budget::new();
         let mut writer = Nodes::default();
-        assert!(writer.freeze_into(&mut Nodes::default()).is_none());
         grow(&mut budget, &mut writer, 1).unwrap();
         writer.push(row(1));
-        let original = writer.rows.as_ptr();
+        let original = writer.as_ptr();
         let mut old = Nodes::default();
         writer.freeze_into(&mut old).unwrap();
-        assert_eq!(original, old.rows.as_ptr());
+        assert_eq!(original, old.as_ptr());
         budget.reserve(budget.remaining_storage() - 8 * 16).unwrap();
         let work = budget.snapshot().work_charged;
         grow(&mut budget, &mut writer, 9).unwrap();
@@ -177,7 +81,7 @@ mod tests {
         writer.push(row(2));
         let mut new = Nodes::default();
         writer.freeze_into(&mut new).unwrap();
-        assert_eq!(old.rows.as_ptr(), new.rows.as_ptr());
+        assert_eq!(old.as_ptr(), new.as_ptr());
         assert!(old.get(1).is_none());
         assert_eq!(new[1].header, 2);
         assert!(new.get(2).is_none());

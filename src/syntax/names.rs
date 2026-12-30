@@ -64,11 +64,9 @@ const _: () = assert!(size_of::<Name>() == 20);
 
 #[derive(Clone, Copy, Default)]
 struct Entry {
-    hash: u64,
-    name: u32,
+    hash: u32, // Filter only. A hit still compares the full component.
+    name: u32, // Zero is the anonymous root, never an indexed child.
 }
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Entry>() == 16);
 
 /// Raw nodes remain distinct. The first representative of an exact name
 /// is either the first child of its canonical prefix or has an index entry.
@@ -164,7 +162,7 @@ impl<'a> Names<'a> {
         let hash = Self::hash(prefix, tag, bytes);
         let slot = self.position(hash, prefix, tag, bytes, b)?;
         let entry = self.entries[slot];
-        Ok((entry.hash != 0).then_some(NameId(entry.name)))
+        Ok((entry.name != 0).then_some(NameId(entry.name)))
     }
 
     /// Discard a generated suffix with NO retained generated roots.
@@ -236,7 +234,7 @@ impl<'a> Names<'a> {
         let mut vacant = false;
         for _ in 0..self.entries.len() {
             b.charge_work(2)?;
-            if self.entries[stop].hash == 0 {
+            if self.entries[stop].name == 0 {
                 vacant = true;
                 break;
             }
@@ -395,18 +393,17 @@ impl<'a> Names<'a> {
         Ok(self.payload(n) == bytes)
     }
 
-    fn hash(prefix: u32, tag: u32, bytes: &[u8]) -> u64 {
+    fn hash(prefix: u32, tag: u32, bytes: &[u8]) -> u32 {
         let mut h = crate::syntax::hash::FastHasher::new();
         h.write_u32(prefix);
         h.write_u32(tag);
         h.write(bytes);
-        let hash = h.finish();
-        if hash == 0 { 1 } else { hash }
+        h.finish() as u32
     }
 
     fn position(
         &self,
-        hash: u64,
+        hash: u32,
         prefix: u32,
         tag: u32,
         bytes: &[u8],
@@ -421,7 +418,7 @@ impl<'a> Names<'a> {
         for _ in 0..self.entries.len() {
             b.charge_work(1)?;
             let entry = self.entries[slot];
-            if entry.hash == 0 {
+            if entry.name == 0 {
                 return Ok(slot);
             }
             if entry.hash == hash {
@@ -452,12 +449,12 @@ impl<'a> Names<'a> {
             b.charge_work(capacity as u64 + 1)?;
             replacement.resize(capacity, Entry::default());
             let mask = capacity - 1;
-            for e in self.entries.iter().copied().filter(|e| e.hash != 0) {
+            for e in self.entries.iter().copied().filter(|e| e.name != 0) {
                 let mut slot = e.hash as usize & mask;
                 let mut placed = false;
                 for _ in 0..capacity {
                     b.charge_work(1)?;
-                    if replacement[slot].hash == 0 {
+                    if replacement[slot].name == 0 {
                         replacement[slot] = e;
                         placed = true;
                         break;
@@ -534,7 +531,7 @@ impl<'a> Names<'a> {
                 Some(self.position(hash, p.canonical, tag, bytes, b)?)
             };
             let existing = position
-                .filter(|pos| self.entries[*pos].hash != 0)
+                .filter(|pos| self.entries[*pos].name != 0)
                 .map(|pos| self.entries[pos].name);
             if existing.is_none() && self.indexed + 1 > self.entries.len() / 4 * 3 {
                 self.grow_index(b)?;
@@ -676,12 +673,32 @@ fn release<T: Copy + crate::resource::charged::Charged>(
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
     Name => 20,
-    Entry => 16,
+    Entry => 8,
 }
 
 #[cfg(test)]
 mod prefix_tests {
     use super::*;
+    #[test]
+    fn a_zero_tag_collision_survives_removal() {
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let mut add = |s| {
+            names
+                .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+                .unwrap()
+                .0
+        };
+        let [a, z] = ["A", "Z"].map(&mut add);
+        names.entries.fill(Entry::default());
+        names.entries[0] = Entry { hash: 0, name: a };
+        names.entries[1] = Entry { hash: 0, name: z };
+        assert_eq!(names.position(0, 0, 2, b"Z", &mut b).unwrap(), 1);
+        names.remove_entry(0, &mut b).unwrap();
+        assert_eq!(names.position(0, 0, 2, b"Z", &mut b).unwrap(), 0);
+        assert_eq!(names.position(0, 0, 2, b"A", &mut b).unwrap(), 1);
+    }
+
     #[test]
     fn sealed_names_share_rows_but_hide_later_children_and_aliases() {
         let mut b = Budget::new();

@@ -109,9 +109,7 @@ enum Node {
     Var(u32, Id),                // Rank among variables with exactly this domain.
     Sort(LevelId),
     Const(u32, u32), // Constant and universe instance.
-    // Head and operands are immutable. Only the unused fourth
-    // payload word may change, independently of structural identity.
-    App(Id, Args, u32),
+    App(Id, Args),
     Lam(Id, Scope),
     Pi(Id, Scope),
     // The Pi inferred for a lambda. Its codomain is the type of the body.
@@ -129,11 +127,14 @@ enum Node {
 // computed during conversion remains provisional until verification.
 #[derive(Clone, Copy)]
 struct Info {
+    // Low bits 0..2 encode an equality premise. Tag 3 is available for
+    // a directed check until the first equality needs this slot.
+    first: u32,
     inferred: Id,
     reduction: Id,
     // Read through normal(). A tagged word holds a Pi or constant
-    // program, a lambda expectation, a projected operand or a synthetic
-    // Fun's constant codomain. Only the matching node can read it.
+    // program, a projected operand or a synthetic Fun's constant
+    // codomain. Only the matching node can read it.
     whnf: u32,
 }
 
@@ -142,8 +143,20 @@ const TYPED_BIT: u32 = 1 << 31;
 // and body are verified but whose synthetic Pi was never demanded.
 const CHECKED_LAMBDA: Id = TYPED_BIT - 1;
 impl Info {
+    // Only check() can consume this exact judgment. It carries no intrinsic type.
+    #[inline]
+    fn checked_against(self, expected: Id) -> bool {
+        expected < NONE >> 2 && self.first == (expected << 2 | 3)
+    }
+
+    fn remember_check(&mut self, expected: Id) {
+        if self.first == NONE && self.ty() == NONE && expected < NONE >> 2 {
+            self.first = expected << 2 | 3;
+        }
+    }
+
     // A definition or Pi can carry a substitution program until it has a WHNF.
-    // No program offset or lambda expectation can be read as a WHNF.
+    // No program offset can be read as a WHNF.
     #[inline(always)]
     fn normal(self) -> Id {
         if self.whnf < TYPED_BIT {
@@ -179,8 +192,7 @@ impl Info {
         self.inferred = ty;
     }
 
-    // A high tag implies self-core, for both a cached unfolding
-    // and the first successful comparison of a bare binder.
+    // A cached unfolding implies self-core.
     #[inline]
     fn core(self, id: Id) -> Id {
         if self.reduction == NONE || self.reduction < TYPED_BIT {
@@ -191,25 +203,12 @@ impl Info {
     }
 }
 
-// A bare binder is already in core form and has no delta step.
-// Its reduction word can hold a smaller ID (29 bits), the comparison
-// premise (2 bits) and the self-core tag. Class 3 is never used, so
-// even the largest encodable receipt is distinct from NONE.
-#[inline(always)]
-fn binder_owner(id: Id, node: Node) -> bool {
-    id < (1 << 29) && matches!(node, Node::Lam(..) | Node::Pi(..) | Node::Fun(..))
-}
-
 impl Dag<'_, '_, '_, '_> {
-    // The node is part of the tag. Only this accessor can read the
-    // payload as an unfolding, including during alias-path compression.
+    // Only a completed unfolding sets the high bit on a reduction.
     #[inline]
     fn cached_delta(&self, id: Id) -> Id {
         let word = self.info(id).reduction;
-        if word != NONE
-            && word >= TYPED_BIT
-            && matches!(self.node(id), Node::Const(..) | Node::App(..))
-        {
+        if word != NONE && word >= TYPED_BIT {
             word ^ TYPED_BIT
         } else {
             NONE
@@ -226,15 +225,19 @@ pub(super) struct Stored {
     next_local: u32,
 }
 
-// Source keys point into the graph. No graph row points back into the index.
-pub(super) fn release_source_index(k: &mut Kernel<'_, '_, '_>) -> R<()> {
-    let graph = &mut k.graph.dag;
-    let capacity = std::mem::take(&mut graph.h.source).capacity();
-    let bytes = map_bytes::<((ExprId, u32, u32), Id)>(capacity) as u64;
-    graph.reserved -= bytes;
-    k.reserved -= bytes;
-    k.b.release(bytes)?;
-    Ok(())
+// No graph row points into the source index. Detach its allocation and
+// both nested charges together, retaining all structural identities.
+impl Stored {
+    pub(super) fn take_source(&mut self, reserved: &mut u64) -> Option<(SourceIndex, u64)> {
+        let capacity = self.h.source.capacity();
+        if capacity == 0 {
+            return None;
+        }
+        let bytes = map_bytes::<((ExprId, u32, u32), Id)>(capacity) as u64;
+        self.reserved -= bytes;
+        *reserved -= bytes;
+        Some((std::mem::take(&mut self.h.source), bytes))
+    }
 }
 
 crate::resource::charged::charged! {
@@ -940,7 +943,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         let term = result?;
         if let Some(ty) = verified {
             debug_assert!(SRC && n.is_application());
-            self.info_mut(term.value()?)?.verify(ty);
+            self.info_mut(term.value()?).verify(ty);
         }
         let word = term.encode()?;
         map_put(self.k.b, &mut self.reserved, &mut self.h.source, key, word)?;
@@ -1846,15 +1849,22 @@ fn restored_judgments_respect_captured_universe_parameters() {
     owner.publish();
     assert!(owner.has_published_graph());
 
+    let (index, bytes) = owner.take_source().unwrap();
+    drop(index);
+    d.k.b.release(bytes).unwrap();
+    assert!(owner.take_source().is_none());
+    assert!(owner.has_published_graph());
+
     // Reuse even when an unrelated parameter precedes the covered one.
     // Its actual name is unchanged, spelled here by a distinct alias.
     d.k.params = &more_params;
     d.k.levels.start_graph().unwrap();
     assert!(owner.restore(d.k).unwrap());
     d.restore_graph().unwrap();
-    assert_eq!(d.eval(lam, 0, NONE).unwrap(), original);
+    assert_eq!(d.reserved, payload - bytes);
+    assert!(d.h.source.is_empty());
     assert_eq!(d.info(original).ty(), t);
-    assert_eq!(d.reserved, payload);
+    assert_eq!(d.eval(lam, 0, NONE).unwrap(), original);
     assert_eq!(d.k.reserved, non_dag);
     assert_ne!(d.fresh(p).unwrap(), first);
     assert!(d.finish(Ok(()), 0).unwrap());

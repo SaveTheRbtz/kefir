@@ -153,9 +153,8 @@ impl Completion {
     }
 }
 
-// The mapped column starts on a page boundary. With a 112-byte stride,
-// job starts cycle through 0, 48, 32 and 16 modulo 64. Bytes 48..64
-// always lie on a line entirely inside this job.
+// Jobs start at offset 0 or 32 modulo 64 in the page-aligned column.
+// Both completion flags sit on a line entirely inside their own job.
 #[repr(C)]
 struct Job {
     bytes: u64,
@@ -175,14 +174,14 @@ struct Job {
     name: NameId,
     ty: ExprId,
     body: ExprId,
-    mark: crate::syntax::expressions::Watermark,
+    mark: crate::syntax::expressions::Watermark<u32>,
 }
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::offset_of!(Job, result) == 56);
 
 charged! {
-    Job => 112,
+    Job => 96,
     Authorities => 984,
     OriginalUniverseScope => 2,
 }
@@ -225,7 +224,7 @@ impl Job {
     ) -> Result<Option<Negative>, FailureReport> {
         let mut private = decoder
             .repair(
-                self.mark,
+                self.mark.expand(),
                 self.name_end as usize,
                 self.level_end as usize,
                 self.universes,
@@ -384,7 +383,7 @@ impl Pending {
         let request = scoped.request();
         let names = &*work.names;
         let levels = &*work.levels;
-        let mark = work.expressions.watermark();
+        let mark = work.expressions.watermark().compact()?;
         let b = &mut *work.budget;
         if env.stage.is_some()
             || env.len() != env.entries.len()
@@ -548,7 +547,9 @@ impl Pending {
                 s.storage_retries += ready.len() as u64;
                 s.storage_isolated += u64::from(ready.len() == 1);
             });
-            let mut branch = Worker::new(threads > 1, b.child());
+            // The last isolated attempt must fit a single graph. A stolen
+            // premise can duplicate the very allocations that failed.
+            let mut branch = Worker::new(ready.len() > 1, b.child());
             self.retry(source, decoder, &mut branch, &ready)?;
             branch.merge(b, &mut failure)?;
             if let Some(problem) = failure {

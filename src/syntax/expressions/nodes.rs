@@ -12,10 +12,10 @@ pub(super) const CHUNK: usize = 1 << 20;
 #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
 mod native;
 #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
-pub(super) use native::{Nodes, grow, has_room};
+pub(super) use native::{Nodes, grow};
 
 #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
-pub(super) use chunked::{Nodes, grow, has_room};
+pub(super) use chunked::{Nodes, grow};
 
 fn next_capacity(old: usize, required: usize) -> Result<usize, ResourceError> {
     if required < CHUNK {
@@ -48,7 +48,7 @@ mod chunked {
 
     impl Nodes {
         #[inline(always)]
-        pub(in crate::syntax::expressions) fn limit(&self) -> usize {
+        pub(in crate::syntax::expressions) fn capacity(&self) -> usize {
             self.logical
         }
         #[inline(always)]
@@ -67,7 +67,7 @@ mod chunked {
         }
         #[inline(always)]
         pub(in crate::syntax::expressions) fn push(&mut self, node: StoredExpression) {
-            // has_room/grow allocated the chunk holding index `len` before any
+            // grow allocated the chunk holding index `len` before any
             // push; a batch reservation may have allocated later chunks too.
             let chunk = &mut self.chunks[self.len >> SHIFT];
             // A previous truncation may have left a suffix here.
@@ -86,11 +86,6 @@ mod chunked {
         fn index(&self, index: usize) -> &StoredExpression {
             self.get(index).expect("node index in range")
         }
-    }
-
-    #[inline(always)]
-    pub(in crate::syntax::expressions) fn has_room(nodes: &Nodes, required: usize) -> bool {
-        required <= nodes.limit()
     }
 
     pub(in crate::syntax::expressions) fn grow(
@@ -156,7 +151,7 @@ mod tests {
             chunked::grow(&mut budget, &mut nodes, 9),
             Err(ResourceError::Storage)
         );
-        assert_eq!(nodes.limit(), 8);
+        assert_eq!(nodes.capacity(), 8);
         assert_eq!(budget.snapshot().live_capacity_bytes, 8 * 16);
     }
 
@@ -230,7 +225,7 @@ mod tests {
             assert_eq!(nodes[CHUNK].header, CHUNK as u32);
             nodes.truncate(CHUNK - 1);
             assert!(nodes.get(CHUNK - 1).is_none());
-            assert!($storage::has_room(&nodes, 3 * CHUNK));
+            assert!(nodes.capacity() >= 3 * CHUNK);
             nodes.push(row(99));
             nodes.push(row(100));
             assert_eq!(nodes[CHUNK - 1].header, 99);

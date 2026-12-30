@@ -54,6 +54,14 @@ impl Retention {
         self.published
     }
 
+    pub(in crate::check::environment) fn take_source(&mut self) -> Option<(SourceIndex, u64)> {
+        if !self.published {
+            return None;
+        }
+        let s = self.slot.as_mut()?;
+        s.graph.dag.take_source(&mut s.reserved)
+    }
+
     pub(super) fn eligible(k: &Kernel<'_, '_, '_>, request: &Request<'_>) -> bool {
         k.quot_types.is_none()
             && k.formation.is_none()
@@ -124,8 +132,11 @@ impl Retention {
         let level_bytes = k.levels.graph_bytes();
         // Give up the source index before losing the verified graph.
         let limit = crate::resource::profile::CACHE_BYTES_PER_SESSION;
-        if k.reserved.saturating_add(level_bytes) > limit {
-            dag::release_source_index(k)?;
+        if k.reserved.saturating_add(level_bytes) > limit
+            && let Some((index, bytes)) = k.graph.dag.take_source(&mut k.reserved)
+        {
+            drop(index);
+            k.b.release(bytes)?;
         }
         let footprint = k.reserved.saturating_add(level_bytes);
         // Keep room for another working set of this size. A graph that

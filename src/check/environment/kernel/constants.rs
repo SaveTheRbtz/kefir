@@ -178,8 +178,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     fn read_const_info(&mut self, n: NameId, canon: u32) -> R<CInfo> {
         let env = self.env;
-        let Some(sig) = env.lookup_visible(n, self.before, self.formation, self.names, self.b)?
-        else {
+        let Some(sig) = env.lookup_canonical(canon, self.before, self.formation, self.b)? else {
             return no();
         };
         // Match check_use even on the short-instance path. Unsafe graphs

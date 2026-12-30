@@ -5,26 +5,15 @@
 use super::*;
 
 impl<'w> Dag<'_, '_, 'w, '_> {
-    // The larger ID owns the first successful comparison. Applications
-    // have a spare word. Bare binders can share the reduction word.
-    // Use the same owner limits here and in record_first. An eligible
-    // empty slot rules out all spilled pairs for that owner.
+    // The larger ID owns the first confirmed pair. It replaces any
+    // directed check. Only subsequent equalities can spill.
     #[inline]
     fn confirmed(&self, key: (Id, Id), class: usize) -> bool {
-        if key.1 < (1 << 30)
-            && let Node::App(_, _, first) = self.node(key.1)
-        {
+        if key.1 < (1 << 30) {
+            let first = self.info(key.1).first;
             let hit = first == (key.0 << 2 | class as u32);
             cache_event!(DagInlinePair, lookup(hit));
-            if first == NONE || hit {
-                return hit;
-            }
-        }
-        if binder_owner(key.1, self.node(key.1)) {
-            let word = self.info(key.1).reduction;
-            let hit = word == (TYPED_BIT | key.0 << 2 | class as u32);
-            cache_event!(DagBinderPair, lookup(hit));
-            if hit || word == NONE || word == key.1 {
+            if first & 3 == 3 || hit {
                 return hit;
             }
         }
@@ -35,8 +24,13 @@ impl<'w> Dag<'_, '_, 'w, '_> {
 
     #[inline]
     fn confirm(&mut self, key: (Id, Id), class: usize) -> R<()> {
-        if key.1 < (1 << 30) && self.record_first(key.1, key.0 << 2 | class as u32)? {
-            return Ok(());
+        if key.1 < (1 << 30) {
+            let first = &mut self.info_mut(key.1).first;
+            let receipt = key.0 << 2 | class as u32;
+            if *first & 3 == 3 || *first == receipt {
+                *first = receipt;
+                return Ok(());
+            }
         }
         map_put(
             self.k.b,
@@ -1002,10 +996,8 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     assert_eq!(d.core(owner).unwrap(), owner);
     let prior_ty = d.info(owner).ty();
     assert!(d.equal(fun, pi, Compared::Types).unwrap());
-    assert_eq!(d.info(owner).reduction, TYPED_BIT | (pair.0 << 2));
+    assert_eq!(d.info(owner).first, pair.0 << 2);
     assert!(!d.h.equal_pairs[0].contains_key(&pair));
-    assert!(binder_owner((1 << 29) - 1, d.node(owner)));
-    assert!(!binder_owner(1 << 29, d.node(owner)));
     assert!(!d.confirmed(pair, 2));
     assert_eq!(d.core(owner).unwrap(), owner);
     assert_eq!(d.delta(owner).unwrap(), None);
@@ -1047,16 +1039,19 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     let e = d.push(0, g).unwrap();
     let lam = d.eval(expanded, e, NONE).unwrap();
     d.check(lam, pi).unwrap();
+    assert!(d.info(lam).checked_against(pi));
     assert!(d.equal(g, lam, Compared::Terms).unwrap());
+    assert!(!d.info(lam).checked_against(pi));
+    d.info_mut(lam).remember_check(pi);
     assert!(g < lam);
-    assert_eq!(d.info(lam).reduction, TYPED_BIT | (g << 2) | 2);
+    assert_eq!(d.info(lam).first, (g << 2) | 2);
     assert_eq!(d.delta(lam).unwrap(), None);
     assert_eq!(d.whnf(lam).unwrap(), lam);
     // A second smaller operand with the same premise must spill.
     assert!(alias < lam);
     assert!(d.equal(lam, alias, Compared::Terms).unwrap());
     assert!(d.h.equal_pairs[2].contains_key(&(alias, lam)));
-    assert_eq!(d.info(lam).reduction, TYPED_BIT | (g << 2) | 2);
+    assert_eq!(d.info(lam).first, (g << 2) | 2);
     assert!(d.finish(Ok(()), 0).unwrap());
     d.restore_graph().unwrap();
     for operand in [g, alias] {

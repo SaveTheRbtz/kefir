@@ -41,6 +41,7 @@ pub(super) use retention::{Retention, select_cleanup};
 use table::*;
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<GraphHasher>>;
+type SourceIndex = Map<(ExprId, u32, u32), u32>;
 
 enum Probe {
     Found(u32),
