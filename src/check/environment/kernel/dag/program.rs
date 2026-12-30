@@ -3,13 +3,12 @@
 //! A named definition has already passed formation. Its program supplies the
 //! literal lambda prefix from the call's arguments. A Pi program instead
 //! checks each argument against the instantiated domain before using it.
-//! Neither program can satisfy a request to read original syntax.
+//! Only a Pi program can verify original operands without building the call.
 //!
 //! A closed operand is an ordinary value ID under the exact owner's universe
 //! instance. An open operand indexes this invocation's arguments. Programs
-//! never refer to the compiler's stack or another graph. Each Pi program
-//! ends with the edge offset of its last verified argument list, or NONE.
-//! Restoring a graph preserves its code, edges and value IDs together.
+//! never refer to the compiler's stack or another graph. Restoring a graph
+//! preserves its code, edges and value IDs together.
 use super::*;
 
 // The WHNF slot can hold a value, NONE, or a tag with the high bit set.
@@ -68,6 +67,42 @@ impl Program {
     }
 }
 
+// One bit ends each domain after the first and one ends the result.
+// The two words immediately after the code hold the last verified span
+// and the mask of operands whose values the program never reads.
+#[derive(Clone, Copy)]
+struct Signature {
+    first: Id,
+    start: usize,
+    ends: u32,
+}
+
+impl Signature {
+    fn arity(self) -> u32 {
+        self.ends.count_ones()
+    }
+
+    fn end(self) -> usize {
+        self.start + (u32::BITS - self.ends.leading_zeros()) as usize
+    }
+}
+
+enum Call<'a> {
+    Graph(Args),
+    // Reuse the source spine as registers. Only the checked prefix
+    // contains graph IDs, with NONE in place of omitted operands.
+    Source(&'a mut [u32], u32),
+}
+
+impl Call<'_> {
+    fn prefix(&self, len: u32) -> Tail<'_> {
+        match self {
+            Self::Graph(args) => Tail::Span(args.take(len)),
+            Self::Source(ids, _) => Tail::Input(&ids[..len as usize]),
+        }
+    }
+}
+
 impl<'w> Dag<'_, '_, 'w, '_> {
     // Only delta on a validated definition may enter with unchecked domains.
     pub(super) fn named_beta(&mut self, h: Id, s: Scope, args: Args) -> R<Id> {
@@ -101,119 +136,128 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         self.k.steps_by(u64::from(inputs) + 1 + u64::from(len))?;
         let pc = start + 1;
         cache_event!(DeltaFlat, lookup(self.h.code[pc] >= CALL));
-        let value = self.run_piece(pc, pc + len as usize, args, inputs, NONE)?;
+        let value = self.run_piece(pc, pc + len as usize, Tail::Span(args.take(inputs)), NONE)?;
         self.apps_from(value, args.after(inputs))
     }
 
-    // A signature omits the already evaluated first domain. One bit
-    // marks the last word of each later domain and of the result, so
-    // the bitmap alone gives both the arity and the program length.
-    #[inline]
-    fn run_signature(
-        &mut self,
-        start: usize,
-        mut ends: u32,
-        args: Args,
-        first: Id,
-        expected: Id,
-    ) -> R<Id> {
-        let len = u32::BITS - ends.leading_zeros();
-        // The previous successful call used the same instantiated Pi.
-        // Before the first unequal operand its domains and judgments match.
-        let last_span = start + len as usize;
-        // Charge the words, the span lookup, every comparison and each
-        // boundary, even when the matching prefix skips a domain.
-        self.k.steps_by(u64::from(len) + 2 * u64::from(args.len))?;
-        let mut checked = 0;
-        let previous = self.h.code[last_span];
-        if previous != NONE {
-            let prior = Args {
-                start: previous,
-                len: args.len,
-            };
-            for (&x, &y) in self.slice(args).iter().zip(self.slice(prior)) {
-                if x != y {
-                    break;
-                }
-                checked += 1;
-            }
-        }
-        let mut pc = start;
-        if checked == 0 {
-            self.check(self.arg(args, 0), first)?;
-            checked = 1;
-        } else if checked > 1 {
-            // The first domain has no program piece. Consume exactly
-            // checked - 1 boundaries, always leaving the result piece.
-            for _ in 2..checked {
-                ends &= ends - 1;
-            }
-            pc = start + ends.trailing_zeros() as usize + 1;
-            ends &= ends - 1;
-        }
-        let result = loop {
-            let end = start + ends.trailing_zeros() as usize + 1;
-            ends &= ends - 1;
-            let flat = self.h.code[pc] >= CALL;
-            cache_event!(SignatureFlat, lookup(flat));
-            let hint = if ends == 0 {
-                expected
-            } else if flat {
-                // A lambda needs its domain. Other operands can establish
-                // their intrinsic type before the domain is instantiated.
-                let arg = self.arg(args, checked);
-                let ty = self.info(arg).ty();
-                if ty == NONE && !matches!(self.node(arg), Node::Lam(..)) {
-                    self.infer(arg)?
-                } else {
-                    ty
-                }
+    #[inline(always)]
+    fn run_signature(&mut self, sig: Signature, mut call: Call<'_>, expected: Id) -> R<Id> {
+        let arity = sig.arity();
+        cache_event!(SignatureLength, score(true, u64::from(arity)));
+        let last_span = sig.end();
+        self.k
+            .steps_by((last_span - sig.start) as u64 + 2 * u64::from(arity))?;
+        let mut previous = self.h.code[last_span];
+        let check_only = self.h.code[last_span + 1];
+        let mut pc = sig.start;
+        let mut ends = sig.ends;
+        for i in 0..arity {
+            let end = if i == 0 {
+                pc // First domain is already instantiated.
             } else {
-                NONE
+                let end = sig.start + ends.trailing_zeros() as usize + 1;
+                ends &= ends - 1;
+                end
             };
-            if flat {
-                cache_event!(SignatureHint, lookup(hint != NONE));
+            let term = match &mut call {
+                Call::Graph(args) => Term::Value(self.arg(*args, i)),
+                Call::Source(ids, env) => {
+                    let slot = &mut ids[i as usize];
+                    let e = ExprId::from_stored_original(*slot);
+                    if check_only & (1 << i) != 0 {
+                        *slot = NONE;
+                        self.source_term(e, *env, if i == 0 { sig.first } else { NONE })?
+                    } else {
+                        *slot = self.read::<true>(e, *env, NONE)?;
+                        Term::Value(*slot)
+                    }
+                }
+            };
+            // Only an exact prefix has the same verified domains.
+            if previous != NONE {
+                let prior = Args {
+                    start: previous,
+                    len: arity,
+                };
+                if let Term::Value(v) = term
+                    && v == self.arg(prior, i)
+                {
+                    pc = end;
+                    continue;
+                }
+                previous = NONE;
             }
-            let value = self.run_piece(pc, end, args, checked, hint)?;
-            if ends == 0 {
-                debug_assert_eq!(checked, args.len);
-                break value;
+            if i == 0 {
+                self.check_term(term, sig.first)?;
+            } else {
+                let flat = self.h.code[pc] >= CALL;
+                cache_event!(SignatureFlat, lookup(flat));
+                // Lambdas need a domain. Other operands can supply their
+                // intrinsic type to avoid constructing a matching domain.
+                let hint = match term {
+                    Term::Verified(ty) => ty,
+                    Term::Value(v) if flat => {
+                        let ty = self.info(v).ty();
+                        if ty == NONE && !matches!(self.node(v), Node::Lam(..)) {
+                            self.infer(v)?
+                        } else {
+                            ty
+                        }
+                    }
+                    _ => NONE,
+                };
+                if flat {
+                    cache_event!(SignatureHint, lookup(hint != NONE));
+                }
+                let domain = self.run_piece(pc, end, call.prefix(i), hint)?;
+                if hint == NONE {
+                    self.check(term.value()?, domain)?;
+                } else if hint != domain {
+                    self.verify_equal(hint, domain)?;
+                }
             }
-            if hint == NONE {
-                self.check(self.arg(args, checked), value)?;
-            } else if hint != value {
-                self.verify_equal(hint, value)?;
-            }
-            checked += 1;
             pc = end;
-        };
-        // A nested check might have replaced this span or grown code.
-        // Publish by index only after the entire call succeeds.
-        self.h.code[last_span] = args.start;
+        }
+        cache_event!(SignatureFlat, lookup(self.h.code[pc] >= CALL));
+        if self.h.code[pc] >= CALL {
+            cache_event!(SignatureHint, lookup(expected != NONE));
+        }
+        let result = self.run_piece(pc, last_span, call.prefix(arity), expected)?;
+        // A nested check can grow code. Publish only permanent spans.
+        if let Call::Graph(args) = call {
+            self.h.code[last_span] = args.start;
+        }
         Ok(result)
     }
 
     #[inline]
-    fn operand(&self, op: u32, args: Args) -> Id {
+    fn operand(&self, op: u32, args: Tail<'_>) -> R<Id> {
         debug_assert!(op < CALL);
         if op < TYPED_BIT {
-            op
-        } else {
-            self.arg(args, op ^ TYPED_BIT)
+            return Ok(op);
+        }
+        let i = op ^ TYPED_BIT;
+        match args {
+            Tail::Span(span) => Ok(self.arg(span, i)),
+            Tail::Input(ids) => ids
+                .get(i as usize)
+                .copied()
+                .filter(|&v| v != NONE)
+                .ok_or(KErr::Unsupported),
         }
     }
 
     // Resolve the operands once, whether the hint matches or we need
     // to build the application. A typed lambda must still beta-reduce.
     #[inline]
-    fn run_flat(&mut self, pc: usize, end: usize, args: Args, hint: Id) -> R<Id> {
+    fn run_flat(&mut self, pc: usize, end: usize, args: Tail<'_>, hint: Id) -> R<Id> {
         let n = end - pc - 2;
         debug_assert_eq!(self.h.code[pc], CALL | n as u32);
-        let f = self.operand(self.h.code[end - 1], args);
+        let f = self.operand(self.h.code[end - 1], args)?;
         let mut actual = [0; MAX_ARITY];
         let actual = &mut actual[..n];
         for (i, value) in actual.iter_mut().enumerate() {
-            *value = self.operand(self.h.code[pc + 1 + i], args);
+            *value = self.operand(self.h.code[pc + 1 + i], args)?;
         }
         if hint != NONE {
             let hit = if let Node::App(head, span, _) = self.node(hint)
@@ -248,27 +292,27 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     }
 
     #[inline]
-    fn run_piece(&mut self, pc: usize, end: usize, args: Args, inputs: u32, hint: Id) -> R<Id> {
+    fn run_piece(&mut self, pc: usize, end: usize, args: Tail<'_>, hint: Id) -> R<Id> {
         if end == pc + 1 {
-            Ok(self.operand(self.h.code[pc], args))
+            self.operand(self.h.code[pc], args)
         } else if self.h.code[pc] >= CALL {
             self.run_flat(pc, end, args, hint)
         } else {
-            self.run_nested(pc, end, args, inputs)
+            self.run_nested(pc, end, args)
         }
     }
 
     // Read by offset. A nested call can grow the code vector and
     // invalidate a slice. Compilation emits only complete expressions,
     // each leaving exactly one value, and every push costs a word.
-    fn run_nested(&mut self, mut pc: usize, end: usize, args: Args, inputs: u32) -> R<Id> {
+    fn run_nested(&mut self, mut pc: usize, end: usize, args: Tail<'_>) -> R<Id> {
         let mut stack = [0; WORDS];
         let mut top = 0;
         while pc < end {
             let op = self.h.code[pc];
             pc += 1;
             if op < CALL {
-                stack[top] = self.operand(op, args);
+                stack[top] = self.operand(op, args)?;
                 top += 1;
             } else if op >= OPEN {
                 if op == PROJECT {
@@ -279,11 +323,14 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 } else if op == OPEN {
                     debug_assert_eq!(top, 1);
                     debug_assert_eq!(pc + 2, end);
-                    return self.open_result(pc, args.take(inputs), stack[0]);
+                    let Tail::Span(prefix) = args else {
+                        return no();
+                    };
+                    return self.open_result(pc, prefix, stack[0]);
                 } else {
                     // A domain can refer only to arguments checked before it.
                     let d = stack[top - 1];
-                    stack[top - 1] = self.build_binder(op, pc, d, args, inputs)?;
+                    stack[top - 1] = self.build_binder(op, pc, d, args)?;
                     pc += 3;
                 }
             } else {
@@ -347,26 +394,18 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     // that this is a Pi before interpreting the arity bitmap.
     #[inline]
     pub(super) fn signature_result(&mut self, ty: Id, args: Args) -> R<Option<Id>> {
-        let Some(at) = address(self.info(ty).whnf) else {
+        let Node::Pi(first, _) = self.node(ty) else {
             return Ok(None);
         };
-        if !matches!(self.node(ty), Node::Pi(..)) {
+        let Some(sig) = self.signature(first, self.info(ty).whnf, args.len) else {
             return Ok(None);
-        }
-        let ends = self.h.code[at];
-        let arity = ends.count_ones();
-        if arity > args.len {
-            return Ok(None);
-        }
-        // The highest set bit ends the result. Clear it to locate the
-        // previous boundary. A unary program has no preceding domain.
-        let bits = u32::BITS - ends.leading_zeros();
-        let prior = ends ^ (1 << (bits - 1));
-        let pc = at + 1 + (u32::BITS - prior.leading_zeros()) as usize;
-        let end = at + 1 + bits as usize;
+        };
+        let arity = sig.arity();
+        let prior = sig.ends ^ (1 << sig.ends.ilog2());
+        let pc = Signature { ends: prior, ..sig }.end();
+        let end = sig.end();
         self.k.steps_by((end - pc) as u64)?;
-        let prefix = args.take(arity);
-        let value = self.run_piece(pc, end, prefix, arity, NONE)?;
+        let value = self.run_piece(pc, end, Tail::Span(args.take(arity)), NONE)?;
         if arity == args.len {
             Ok(Some(value))
         } else {
@@ -375,53 +414,83 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
     }
 
-    // A Pi may share an instantiated signature with several heads.
-    // Compile its literal domains. Reuse a judgment only for an exact
-    // argument in the same instantiated domain, after checking all premises.
-    #[inline]
-    pub(super) fn signature_plan(&mut self, ty: Id, args: Args, expected: Id) -> R<Option<Id>> {
+    fn signature(&self, first: Id, tag: u32, len: u32) -> Option<Signature> {
+        let at = address(tag)?;
+        let sig = Signature {
+            first,
+            start: at + 1,
+            ends: self.h.code[at],
+        };
+        (sig.arity() <= len).then_some(sig)
+    }
+
+    fn plan(&mut self, ty: Id, len: u32, direct: bool) -> R<Option<Signature>> {
         let Node::Pi(first, s) = self.node(ty) else {
             return Ok(None);
         };
-        if s.li == NONE || s.env != 0 || args.len > u32::BITS || args.len == 0 {
+        if s.li == NONE || s.env != 0 || !(1..=u32::BITS).contains(&len) {
             return Ok(None);
         }
-        let mut tag = self.info(ty).whnf;
-        if tag == NONE {
+        let prior = self.info(ty).whnf;
+        if prior == NONE && !direct {
             self.info_mut(ty)?.whnf = SEEN_ONCE;
             return Ok(None);
         }
-        if tag == SEEN_ONCE {
-            tag = self.compile_signature(s, args.len)?;
-            if tag == NONE {
-                return Ok(None);
+        let tag = if matches!(prior, SEEN_ONCE | NONE) {
+            let tag = self.compile_signature(s, len)?;
+            if tag != NONE {
+                cache_event!(SignaturePlan, lookup(tag != UNSUPPORTED));
+                if self.info(ty).whnf == prior {
+                    self.info_mut(ty)?.whnf = tag;
+                }
             }
-            cache_event!(SignaturePlan, lookup(tag != UNSUPPORTED));
-            // If resolving closed constants populated the actual WHNF, leave
-            // that result in place. No unfinished program is visible.
-            if self.info(ty).whnf == SEEN_ONCE {
-                self.info_mut(ty)?.whnf = tag;
-            }
-        }
-        let Some(at) = address(tag) else {
+            tag
+        } else {
+            prior
+        };
+        Ok(self.signature(first, tag, len))
+    }
+
+    // Decide eligibility before touching any operand. After that point
+    // a failure belongs to this judgment and must propagate.
+    pub(super) fn direct_signature(
+        &mut self,
+        f: Id,
+        ids: &mut [u32],
+        env: u32,
+        expected: Id,
+    ) -> R<Option<Id>> {
+        let ty = self.infer(f)?;
+        let len = ids.len() as u32;
+        let Some(sig) = self.plan(ty, len, true)? else {
             return Ok(None);
         };
-        let ends = self.h.code[at];
-        let arity = ends.count_ones();
-        if arity > args.len {
+        if sig.arity() != len || self.h.code[sig.end() + 1] == 0 {
             return Ok(None);
         }
-        cache_event!(SignatureLength, score(true, u64::from(arity)));
+        // As in applied_type, plus one word for the demand mask.
+        self.k.steps_by(2 + u64::from(len))?;
+        self.k.b.observe(crate::resource::Event::Inferences, 1);
+        cache_event!(SignatureTail, lookup(false));
+        let result = self.run_signature(sig, Call::Source(ids, env), expected)?;
+        cache_event!(SignatureDone, lookup(true));
+        Ok(Some(result))
+    }
+
+    pub(super) fn signature_plan(&mut self, ty: Id, args: Args, expected: Id) -> R<Option<Id>> {
+        let Some(sig) = self.plan(ty, args.len, false)? else {
+            return Ok(None);
+        };
+        let arity = sig.arity();
         cache_event!(SignatureTail, lookup(arity < args.len));
         if arity == args.len {
             return self
-                .run_signature(at + 1, ends, args, first, expected)
+                .run_signature(sig, Call::Graph(args), expected)
                 .map(Some);
         }
-        // An opaque result type can expose more Pi binders. The caller's
-        // expectation concerns the last argument, never this intermediate
-        // result. Only the already checked prefix is in its scope.
-        let value = self.run_signature(at + 1, ends, args.take(arity), first, NONE)?;
+        // An opaque result may expose further Pi binders. Only the
+        // checked prefix is in scope for the intermediate result.
+        let value = self.run_signature(sig, Call::Graph(args.take(arity)), NONE)?;
         self.applied_tail::<true>(value, args.after(arity))
             .map(Some)
     }
@@ -431,34 +500,37 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let mut p = Program::new(1, s.li);
         let mut ends = 0;
         let mut body = s.body;
-        while p.inputs < len {
-            self.k.step()?;
+        let mut check_only = 0;
+        let row = loop {
             let row = self.k.exprs.get(body, self.k.b)?;
+            // The remaining telescope includes every later domain and the
+            // result. Only a proven absence lets us omit the argument value.
+            if row.ignores_innermost_binder() {
+                check_only |= 1 << (p.inputs - 1);
+            }
+            if p.inputs < len {
+                self.k.step()?;
+            }
             let Some((dom, cod)) = row.pi_operands(self.k.exprs, self.k.b)? else {
-                // Compile the literal part once. Continue through the
-                // actual result type only after checking this prefix.
-                break;
+                break row;
             };
+            // A partial call must leave compilation open for a longer one.
+            if p.inputs == len {
+                return Ok(NONE);
+            }
             if !self.compile_piece(&mut p, dom, true)? {
                 return Ok(UNSUPPORTED);
             }
-            // Every successful piece emits at least one word. Even a
-            // projection or binder ends after all its immediate words.
-            ends |= 1u32 << (p.len - 1);
+            ends |= 1 << (p.len - 1);
             p.inputs += 1;
             body = cod;
-        }
-        // A partial use may precede a complete use. Don't disable the
-        // signature merely because this particular call stopped too soon.
-        let row = self.k.exprs.get(body, self.k.b)?;
-        if row.pi_operands(self.k.exprs, self.k.b)?.is_some() {
-            return Ok(NONE);
-        }
+        };
         let start = p.len;
         if !self.compile_piece(&mut p, body, true)? {
             // Discard only the incomplete piece. No partial domain can
             // reach this point or supply a typing premise.
             p.len = start;
+            check_only = 0;
             // OPEN can capture only arguments of this call. A generated
             // signature may also refer to checked locals. In that case
             // leave the application to the graph's ordinary Pi traversal.
@@ -475,13 +547,13 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
         ends |= 1u32 << (p.len - 1);
         self.k.step()?;
-        self.save_program(&p, ends, &[NONE])
+        self.save_program(&p, ends, &[NONE, check_only])
     }
 
     // A program can offer its checked prefix directly as the captures.
     // Later arguments may still be unchecked and must stay out of scope.
     #[inline(never)]
-    fn build_binder(&mut self, op: u32, pc: usize, domain: Id, args: Args, inputs: u32) -> R<Id> {
+    fn build_binder(&mut self, op: u32, pc: usize, domain: Id, args: Tail<'_>) -> R<Id> {
         let body = ExprId::from_stored_original(self.h.code[pc]);
         let li = self.h.code[pc + 1];
         let mask = self.h.code[pc + 2];
@@ -491,8 +563,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             op == BIND_LAMBDA,
             domain,
             scope,
-            mask,
-            Some(args.take(inputs)),
+            u64::from(mask),
+            Some(args),
         )
     }
 
@@ -558,8 +630,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         self.k.enter()?;
         let result = if !n.has_loose_bvars() {
             debug_assert_ne!(p.li, NONE);
-            self.read_scoped::<false>(n, 0, p.li, NONE)
-                .map(|id| p.emit(id))
+            self.read_row::<false>(n, 0, p.li).map(|id| p.emit(id))
         } else {
             self.compile_node(p, n, root)
         };

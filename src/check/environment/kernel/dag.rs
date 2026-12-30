@@ -16,6 +16,7 @@
 //! reduce for head reduction and compare for exact conversion receipts.
 use super::*;
 use crate::resource::release_vec;
+use heap::Tail;
 
 mod apart;
 mod compare;
@@ -30,6 +31,23 @@ mod typing;
 
 // Zero is a value ID. NONE is reserved throughout the kernel.
 type Id = u32;
+
+// Only original syntax can yield a verified intrinsic type without a
+// value. The source index stores it in the same word, tagged at the edge.
+#[derive(Clone, Copy)]
+enum Term {
+    Value(Id),
+    Verified(Id),
+}
+impl Term {
+    fn value(self) -> R<Id> {
+        match self {
+            Self::Value(v) => Ok(v),
+            Self::Verified(_) => no(),
+        }
+    }
+}
+
 // The source walker and compiled substitutions use the same inline width.
 const MAX_ARITY: usize = 15;
 
@@ -559,7 +577,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         let li = Scope::instance(n, li);
         let scope = Scope { body, env, li };
         match n.plain_binding_mask() {
-            Some(mask) => self.captured_binder(lambda, domain, scope, mask >> 1, None),
+            Some(mask) => self.captured_binder(lambda, domain, scope, u64::from(mask >> 1), None),
             None => self.wide_binder(lambda, domain, scope, n),
         }
     }
@@ -572,7 +590,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if n.fits_binding_word()
             && let Some(mask) = self.wide_mask(scope.body, n.loose_range())?
         {
-            return self.captured_slots::<false>(lambda, domain, scope, mask >> 1, Args::default());
+            return self.captured_binder(lambda, domain, scope, mask >> 1, None);
         }
         self.mk(if lambda {
             Node::Lam(domain, scope)
@@ -642,9 +660,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             {
                 return Ok(id);
             }
-            self.read_scoped::<true>(row, s.env, NONE, arg)
+            self.resolve::<true>(row, s.env, NONE, arg, None)?.value()
         } else {
-            self.read_scoped::<false>(row, s.env, s.li, arg)
+            self.resolve::<false>(row, s.env, s.li, arg, None)?.value()
         }
     }
     // A motive often repeats the checked statement under extra binders.
@@ -760,7 +778,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
-        self.read_scoped::<SRC>(n, env, li, NONE)
+        self.resolve::<SRC>(n, env, li, NONE, None)?.value()
     }
 
     // The caller charges the entire skipped distance, including any
@@ -786,16 +804,30 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         Ok(env)
     }
 
+    fn source_term(&mut self, e: ExprId, env: u32, hint: Id) -> R<Term> {
+        if e.slot() as usize >= self.source_end {
+            return no();
+        }
+        let n = self.k.exprs.get(e, self.k.b)?;
+        if let Some(i) = n.bound_index() {
+            return self.slot(env, i).map(Term::Value);
+        }
+        self.resolve::<true>(n, env, NONE, NONE, Some(hint))
+    }
+
     // Key by the values actually read when they fit in the source key.
     // Only a full environment key needs a pending slot before a miss.
+    // None demands a value. With a hint (possibly NONE for inference),
+    // a verified type suffices and a later value request can upgrade it.
     #[inline(always)]
-    fn read_scoped<const SRC: bool>(
+    fn resolve<const SRC: bool>(
         &mut self,
         n: Expression<'w>,
         mut env: u32,
         li: u32,
         mut pending: Id,
-    ) -> R<Id> {
+        hint: Option<Id>,
+    ) -> R<Term> {
         let li = Scope::instance(n, li);
         let mut instance = li;
         let capture = if !n.has_loose_bvars() {
@@ -862,20 +894,40 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         let key = (n.id(), capture, instance);
         // Templates may reduce on entry. Only structural interning can
         // share the result with an occurrence that still needs checking.
-        let hit = self.h.source.get(&key);
+        let hit = self.h.source.get(&key).copied();
         cache_event!(DagSources, lookup(hit.is_some()));
-        if let Some(&id) = hit {
-            return Ok(id);
+        if let Some(word) = hit {
+            if word < TYPED_BIT {
+                return Ok(Term::Value(word));
+            }
+            debug_assert!(SRC && n.is_application());
+            if hint.is_some() {
+                return Ok(Term::Verified(word ^ TYPED_BIT));
+            }
         }
         if pending != NONE {
             env = self.push(env, pending)?;
         }
         self.k.enter()?;
-        let result = self.build::<SRC>(n, env, li);
+        let result = if n.is_application() {
+            self.build_application::<SRC>(n, env, li, hint)
+        } else {
+            self.build::<SRC>(n, env, li).map(Term::Value)
+        };
         self.k.leave();
-        let id = result?;
-        map_put(self.k.b, &mut self.reserved, &mut self.h.source, key, id)?;
-        Ok(id)
+        let term = result?;
+        let word = match term {
+            Term::Value(v) => {
+                if let Some(tag) = hit {
+                    self.info_mut(v)?.verify(tag ^ TYPED_BIT);
+                }
+                v
+            }
+            Term::Verified(ty) if ty < CHECKED_LAMBDA => TYPED_BIT | ty,
+            _ => return no(),
+        };
+        map_put(self.k.b, &mut self.reserved, &mut self.h.source, key, word)?;
+        Ok(term)
     }
 
     // Collect a wide application spine once, in reverse order.
@@ -1009,19 +1061,35 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     }
 
     #[inline(never)]
+    fn build_application<const SRC: bool>(
+        &mut self,
+        n: Expression<'w>,
+        env: u32,
+        li: u32,
+        hint: Option<Id>,
+    ) -> R<Term> {
+        let mut ids = [0; MAX_ARITY + 1];
+        let (head, args) = self.spine(n, &mut ids)?;
+        if args.len() > MAX_ARITY {
+            return self.wide(head, args, env, li).map(Term::Value);
+        }
+        debug_assert!(!SRC || (head.id().slot() as usize) < self.source_end);
+        let f = self.read_row::<SRC>(head, env, li)?;
+        if SRC
+            && !self.preserve_syntax
+            && let Some(expected) = hint
+            && matches!(self.node(f), Node::Const(..))
+            && let Some(ty) = self.direct_signature(f, args, env, expected)?
+        {
+            return Ok(Term::Verified(ty));
+        }
+        self.read_call::<SRC>(f, args, env, li).map(Term::Value)
+    }
+
+    #[inline(never)]
     fn build<const SRC: bool>(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
         let src = SRC;
         let li = if SRC { NONE } else { li };
-        if n.is_application() {
-            let mut ids = [0; MAX_ARITY + 1];
-            let (head, args) = self.spine(n, &mut ids)?;
-            if args.len() > MAX_ARITY {
-                return self.wide(head, args, env, li);
-            }
-            debug_assert!(!src || (head.id().slot() as usize) < self.source_end);
-            let f = self.read_row::<SRC>(head, env, li)?;
-            return self.read_call::<SRC>(f, args, env, li);
-        }
         let inst = if src { 0 } else { li };
         let tag = match n.kind(self.k.exprs, self.k.levels, self.k.b)? {
             ExprKind::Free(id) => return self.checked_free(id),

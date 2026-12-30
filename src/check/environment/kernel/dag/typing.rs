@@ -469,18 +469,20 @@ impl Dag<'_, '_, '_, '_> {
             None => !fork.large && self.k.steps < ARGUMENT_WORK,
         };
         if probe {
-            let value = self.eval(end, env, NONE)?;
             let saved = self.k.limit;
             self.k
                 .limit_total(self.k.steps.saturating_add(ARGUMENT_WORK));
-            let result = self.check(value, expected);
+            let term = self.source_term(end, env, expected);
+            let result = term.and_then(|t| self.check_term(t, expected));
             self.k.restore_limit(saved);
             if !matches!(result, Err(KErr::Abort)) {
                 return result;
             }
             // A finished inference can only be waiting on conversion.
-            if self.info(value).ty() != NONE {
-                return self.check(value, expected);
+            if let Ok(t) = term
+                && !matches!(t, Term::Value(v) if self.info(v).ty() == NONE)
+            {
+                return self.check_term(t, expected);
             }
         }
         self.k.enter()?;
@@ -572,8 +574,8 @@ impl Dag<'_, '_, '_, '_> {
             root = b.term;
             expected = right;
         }
-        let value = self.eval(root, env, NONE)?;
-        self.check(value, expected)
+        let term = self.source_term(root, env, expected)?;
+        self.check_term(term, expected)
     }
 }
 
@@ -698,7 +700,10 @@ impl Dag<'_, '_, '_, '_> {
             {
                 return self.check_application(None, start, v, env, expected, fork);
             }
-            let value = self.eval(v, env, NONE)?;
+            let term = self.source_term(v, env, expected)?;
+            let Term::Value(value) = term else {
+                return self.check_term(term, expected);
+            };
             // In this telescope the locals are eigenvariables, never let
             // definitions. A sort and a rigid local cannot convert. Two
             // sorts require a completed universe decision. Check the body
@@ -765,6 +770,14 @@ impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn known(&mut self, t: Id) -> R<Id> {
         self.derive::<false>(t, NONE)
+    }
+
+    pub(super) fn check_term(&mut self, term: Term, expected: Id) -> R<()> {
+        match term {
+            Term::Value(v) => self.check(v, expected),
+            Term::Verified(_) if expected == NONE => no(),
+            Term::Verified(ty) => self.verify_equal(ty, expected),
+        }
     }
 
     /// The expected type must already be formed, either independently or

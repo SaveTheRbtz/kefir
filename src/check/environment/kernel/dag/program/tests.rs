@@ -1254,7 +1254,8 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         let redex = d.apps(f, &[left, p, q, h]).unwrap();
         let (_, redex_args) = d.parts(redex);
         assert_eq!(
-            d.run_flat(start + 2, start + 6, redex_args, raw).unwrap(),
+            d.run_flat(start + 2, start + 6, Tail::Span(redex_args), raw)
+                .unwrap(),
             p
         );
         assert_eq!(d.signature_result(ty, redex_args).unwrap(), Some(q));
@@ -1262,7 +1263,7 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         // Even an exact match must charge for reading all edges.
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 2);
-        let stopped = d.run_flat(start + 6, start + 10, args, qp);
+        let stopped = d.run_flat(start + 6, start + 10, Tail::Span(args), qp);
         d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
     });
@@ -2359,7 +2360,7 @@ fn open_result_must_fit_the_complete_piece_in_the_bitmap() {
                 assert_eq!(compiled, Some(p));
                 let at = address(d.info(ty).whnf).unwrap();
                 assert_eq!(d.h.code[at], 0x8fff_ffff);
-                assert_eq!(d.h.code.len(), before + 1 + WORDS + 1);
+                assert_eq!(d.h.code.len(), before + 1 + WORDS + 2);
             } else {
                 assert_eq!(compiled, None);
                 assert_eq!(d.info(ty).whnf, UNSUPPORTED);
@@ -2611,6 +2612,120 @@ fn short_constant_misses_keep_formals_and_recheck_arity() {
         }
         assert_eq!(owners[0], 0);
         assert_ne!(owners[2], owners[3]);
+    });
+}
+
+#[test]
+fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() {
+    let mut c = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = c.push(Sort(LevelId::ZERO));
+    let x = c.push(Bound(0));
+    let y = c.push(Bound(1));
+    let z = c.push(Bound(2));
+    // combine : ∀ P : Prop, P → P → P, returning its first proof.
+    let name = c.name("combine");
+    let mut ty = z;
+    let mut body = y;
+    for domain in [y, x, prop] {
+        ty = c.push(Pi(n, domain, ty, Explicit));
+        body = c.push(Lambda(n, domain, body, Explicit));
+    }
+    c.define(name, &[], ty, body);
+    let combine = c.push(Constant(name, &[]));
+    let identity = c.push(Pi(n, x, y, Explicit));
+    let goal = c.push(Pi(n, prop, identity, Explicit));
+    let head = c.push(App(combine, goal));
+    let proof = c.push(Lambda(n, x, x, Explicit));
+    let mut root = c.push(Lambda(n, prop, proof, Explicit));
+    let mut nodes = Vec::new();
+    for _ in 0..32 {
+        let left = c.push(App(head, root));
+        root = c.push(App(left, root));
+        nodes.push(root);
+    }
+    let left = c.push(App(head, root));
+    let bad = c.push(App(left, prop));
+    c.run(|d| {
+        let expected = d.eval(goal, 0, NONE).unwrap();
+        let saved = d.k.limit;
+        d.k.limit_total(d.k.steps + 100);
+        assert!(matches!(d.source_term(root, 0, expected), Err(KErr::Abort)));
+        d.k.restore_limit(saved);
+        assert_eq!(d.k.depth, 0);
+        assert!(!d.h.source.contains_key(&(root, 0, NONE)));
+
+        // Exponential traversal would exhaust this allowance.
+        d.k.limit_total(d.k.steps + 100 * nodes.len() as u64);
+        let term = d.source_term(root, 0, expected).unwrap();
+        d.check_term(term, expected).unwrap();
+        d.k.restore_limit(saved);
+        for e in nodes {
+            assert_eq!(d.h.source[&(e, 0, NONE)], TYPED_BIT | expected);
+        }
+        // A cached type still requires conversion. An unused proof still
+        // requires verification, even with the very same checked prefix.
+        let other = d.eval(prop, 0, NONE).unwrap();
+        let reused = d.source_term(root, 0, other).unwrap();
+        assert!(d.check_term(reused, other).is_err());
+        // A conversion-only template result cannot authorize the original.
+        let template = d.eval(bad, 0, 0).unwrap();
+        d.known(template).unwrap();
+        assert_eq!(d.info(template).ty(), NONE);
+        assert_eq!(d.h.source[&(root, 0, NONE)], TYPED_BIT | expected);
+        assert!(d.source_term(bad, 0, expected).is_err());
+        assert!(!d.h.source.contains_key(&(bad, 0, NONE)));
+
+        let value = d.eval(root, 0, NONE).unwrap();
+        assert!(matches!(d.node(value), Node::App(..)));
+        assert_eq!(d.h.source[&(root, 0, NONE)], value);
+        assert_eq!(d.info(value).ty(), expected);
+    });
+}
+
+#[test]
+fn direct_domains_capture_across_omitted_slots_and_require_the_right_context() {
+    let mut c = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = c.push(Sort(LevelId::ZERO));
+    let x = c.push(Bound(0));
+    let y = c.push(Bound(1));
+    let z = c.push(Bound(2));
+    // apply : ∀ P : Prop, Prop → (P → P) → P → P
+    let name = c.name("apply");
+    let arrow = c.push(Pi(n, y, z, Explicit));
+    let mut ty = c.push(Bound(3));
+    let mut body = c.push(App(y, x));
+    for domain in [z, arrow, prop, prop] {
+        ty = c.push(Pi(n, domain, ty, Explicit));
+        body = c.push(Lambda(n, domain, body, Explicit));
+    }
+    c.define(name, &[], ty, body);
+    let mut call = c.push(Constant(name, &[]));
+    let id = c.push(Lambda(n, y, x, Explicit));
+    for arg in [y, y, id, x] {
+        call = c.push(App(call, arg));
+    }
+    let ident = c.push(Lambda(n, prop, x, Explicit));
+    let expected = c.push(App(ident, y));
+    c.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        let proof = d.fresh(p).unwrap();
+        let env = d.push(0, p).unwrap();
+        let env = d.push(env, proof).unwrap();
+        let other = d.eval(expected, env, NONE).unwrap();
+        assert_ne!(other, p);
+        let term = d.source_term(call, env, other).unwrap();
+        assert!(matches!(term, Term::Verified(t) if t == p));
+        d.check_term(term, other).unwrap();
+        let wrong = d.push(0, q).unwrap();
+        let wrong = d.push(wrong, proof).unwrap();
+        assert!(d.source_term(call, wrong, q).is_err());
+        // Even a malformed demand mask cannot turn a hole into an ID.
+        assert!(d.operand(TYPED_BIT, Tail::Input(&[NONE])).is_err());
+        assert!(d.operand(TYPED_BIT | 1, Tail::Input(&[p])).is_err());
     });
 }
 

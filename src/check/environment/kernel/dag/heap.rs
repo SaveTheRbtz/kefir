@@ -60,16 +60,27 @@ pub(super) struct Heap {
     index: Directory,
     pub(super) code: Vec<u32>,
     // Expression, captures, and universe instance or second capture.
-    pub(super) source: Map<(ExprId, u32, u32), Id>,
+    // Each word is a value or a tagged, verified source type (see resolve).
+    pub(super) source: Map<(ExprId, u32, u32), u32>,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
 
 const ENV: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
-enum Tail<'a> {
+pub(super) enum Tail<'a> {
     Input(&'a [Id]),
     Span(Args),
+}
+
+impl<'a> Tail<'a> {
+    #[inline]
+    pub(super) fn slice(self, edges: &'a [Id]) -> &'a [Id] {
+        match self {
+            Self::Input(ids) => ids,
+            Self::Span(span) => &edges[range(span)],
+        }
+    }
 }
 
 #[inline]
@@ -392,35 +403,14 @@ impl Dag<'_, '_, '_, '_> {
     // these slots. A compiled binder has only arguments at hand, so
     // materialize its environment on a miss. Both paths compare every
     // captured value, including zero, under the exact origin and instance.
-    #[inline(always)]
-    pub(super) fn captured_binder(
-        &mut self,
-        lambda: bool,
-        domain: Id,
-        scope: Scope,
-        mask: u32,
-        prefix: Option<Args>,
-    ) -> R<Id> {
-        match prefix {
-            Some(args) => self.captured_slots::<true>(lambda, domain, scope, u64::from(mask), args),
-            None => self.captured_slots::<false>(
-                lambda,
-                domain,
-                scope,
-                u64::from(mask),
-                Args::default(),
-            ),
-        }
-    }
-
     #[inline(never)]
-    pub(super) fn captured_slots<const COMPILED: bool>(
+    pub(super) fn captured_binder(
         &mut self,
         lambda: bool,
         domain: Id,
         mut scope: Scope,
         mask: u64,
-        args: Args,
+        prefix: Option<Tail<'_>>,
     ) -> R<Id> {
         let node = |s| {
             if lambda {
@@ -434,20 +424,22 @@ impl Dag<'_, '_, '_, '_> {
             return self.mk(node(scope));
         }
         let width = (u64::BITS - mask.leading_zeros()) as usize;
-        debug_assert!(!COMPILED || width <= args.len as usize);
         self.k.steps_by(width as u64)?;
         // Both kinds of scope expose the same ordered captures. Only
         // compiled misses need a new environment with gaps filled in.
-        if !COMPILED {
+        if prefix.is_none() {
             const { assert!(u64::BITS as usize <= WINDOW) }
             if scope.env == 0 {
                 return no();
             }
             self.displayed(scope.env, width as u32)?;
         }
-        let inputs = self.slice(args);
+        let slots = prefix.map(|args| args.slice(self.h.edges.base()));
+        if slots.is_some_and(|s| s.len() < width) {
+            return no();
+        }
         let value = |i: usize| {
-            if COMPILED {
+            if let Some(inputs) = slots {
                 inputs[inputs.len() - 1 - i]
             } else {
                 self.display.at(i).1
@@ -457,6 +449,9 @@ impl Dag<'_, '_, '_, '_> {
         let mut bits = mask;
         while bits != 0 {
             let x = value(bits.trailing_zeros() as usize);
+            if x == NONE {
+                return no();
+            }
             fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
             bits &= bits - 1;
         }
@@ -504,7 +499,7 @@ impl Dag<'_, '_, '_, '_> {
                 }
                 u64::from(older)
             } else {
-                if !COMPILED && scope.env == other.env {
+                if prefix.is_none() && scope.env == other.env {
                     return true;
                 }
                 extra.set(extra.get() + width as u64);
@@ -543,7 +538,7 @@ impl Dag<'_, '_, '_, '_> {
             Probe::Found(word) => return Ok(word - 1),
             Probe::Vacant(at) => at,
         };
-        if COMPILED {
+        if let Some(args) = prefix {
             self.k.steps_by(width as u64)?;
             scope.env = self.capture_frame(args, mask)?;
         }
@@ -657,10 +652,7 @@ impl Dag<'_, '_, '_, '_> {
         tail: Tail<'_>,
         key: Option<CallKey>,
     ) -> R<Id> {
-        let suffix = match tail {
-            Tail::Input(args) => args,
-            Tail::Span(span) => &self.h.edges.base()[range(span)],
-        };
+        let suffix = tail.slice(self.h.edges.base());
         debug_assert!(!suffix.is_empty());
         if suffix.len() > (NONE - before.len) as usize {
             return no();
@@ -764,10 +756,10 @@ impl Dag<'_, '_, '_, '_> {
     // As with push(), equal IDs imply equal bindings. Two independently
     // built chains may contain the same values.
     #[inline]
-    fn capture_frame(&mut self, prefix: Args, mask: u64) -> R<u32> {
+    fn capture_frame(&mut self, prefix: Tail<'_>, mask: u64) -> R<u32> {
         let width = u64::BITS - mask.leading_zeros();
-        debug_assert!((1..32).contains(&width) && width <= prefix.len);
-        let args = &self.h.edges.base()[range(prefix)];
+        let args = prefix.slice(self.h.edges.base());
+        debug_assert!((1..32).contains(&width) && width as usize <= args.len());
         let values = &args[args.len() - width as usize..];
         let table = &mut self.h.envs;
         let len = table.len();
@@ -1224,20 +1216,20 @@ mod tests {
                 let first = d.push(parent, x).unwrap();
                 let sibling = d.push(parent, y).unwrap();
                 let saved = d
-                    .captured_slots::<false>(false, ty, scope(first), mask, Args::default())
+                    .captured_binder(false, ty, scope(first), mask, None)
                     .unwrap();
                 // A full display may return the oldest binding, even if
                 // its value is zero. A sibling changes just the newest.
                 assert_eq!(d.slot(first, width - 1).unwrap(), ty);
                 let before = d.k.steps;
                 assert_eq!(
-                    d.captured_slots::<false>(false, ty, scope(first), mask, Args::default())
+                    d.captured_binder(false, ty, scope(first), mask, None)
                         .unwrap(),
                     saved
                 );
                 assert_eq!(d.k.steps - before, u64::from(width));
                 assert_ne!(
-                    d.captured_slots::<false>(false, ty, scope(sibling), mask, Args::default())
+                    d.captured_binder(false, ty, scope(sibling), mask, None)
                         .unwrap(),
                     saved
                 );
@@ -1246,7 +1238,7 @@ mod tests {
                 assert_eq!(d.displayed(parent, width - 1).unwrap(), 0);
                 let before = d.k.steps;
                 assert!(matches!(
-                    d.captured_slots::<false>(false, ty, scope(parent), mask, Args::default()),
+                    d.captured_binder(false, ty, scope(parent), mask, None),
                     Err(KErr::Unsupported)
                 ));
                 assert_eq!(d.k.steps - before, u64::from(width));
@@ -1264,7 +1256,9 @@ mod tests {
             for width in 1..=31 {
                 values[width - 1] = if width % 2 == 0 { x } else { y };
                 let call = d.apps(x, &values[..width]).unwrap();
-                let id = d.capture_frame(d.parts(call).1, (1 << width) - 1).unwrap();
+                let id = d
+                    .capture_frame(Tail::Span(d.parts(call).1), (1 << width) - 1)
+                    .unwrap();
                 let mut at = id;
                 for (i, &expected) in values[..width].iter().rev().enumerate() {
                     assert_eq!(d.slot(id, i as u32).unwrap(), expected);
@@ -1287,9 +1281,9 @@ mod tests {
             let y = d.fresh(t).unwrap();
             // Deliberately exercise a zero-valued captured slot.
             let mut slots = [t, x, t, x, t, x, t];
-            for mask in 0u32..128 {
+            for mask in 0u64..128 {
                 let scope = |env| Scope {
-                    body: ExprId::from_stored_original(1 + mask),
+                    body: ExprId::from_stored_original(1 + mask as u32),
                     env,
                     li: 0,
                 };
@@ -1306,7 +1300,7 @@ mod tests {
                         b = d.push(b, slot).unwrap();
                     }
                     let call = d.apps(f, &slots).unwrap();
-                    let checked = Some(d.parts(call).1);
+                    let checked = Some(Tail::Span(d.parts(call).1));
                     let compiled = d
                         .captured_binder(false, t, scope(0), mask, checked)
                         .unwrap();
@@ -1352,7 +1346,7 @@ mod tests {
             let call = d.apps(f, &inputs).unwrap();
             let args = d.parts(call).1;
             let compiled = d
-                .captured_binder(false, t, scope(0), mask, Some(args))
+                .captured_binder(false, t, scope(0), mask, Some(Tail::Span(args)))
                 .unwrap();
             let mut env = d.push(0, x).unwrap();
             for _ in 0..29 {
@@ -1367,7 +1361,7 @@ mod tests {
             let call = d.apps(f, &inputs).unwrap();
             let changed = d.parts(call).1;
             assert_ne!(
-                d.captured_binder(false, t, scope(0), mask, Some(changed))
+                d.captured_binder(false, t, scope(0), mask, Some(Tail::Span(changed)))
                     .unwrap(),
                 compiled
             );
@@ -1419,7 +1413,9 @@ mod tests {
             d.h.index
                 .insert(t, at, hash, a + 1, d.k.b, &mut d.reserved)
                 .unwrap();
-            let wrong = d.captured_binder(true, t, scope(0), 5, Some(args)).unwrap();
+            let wrong = d
+                .captured_binder(true, t, scope(0), 5, Some(Tail::Span(args)))
+                .unwrap();
             assert_ne!(wrong, a);
             let other = d.push(0, z).unwrap();
             let gap = d.push(other, y).unwrap();
