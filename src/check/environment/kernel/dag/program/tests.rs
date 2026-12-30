@@ -445,8 +445,7 @@ fn opening_a_body_can_find_its_capture_before_extending_the_environment() {
                 assert_eq!(d.h.envs.len(), before);
                 assert_eq!(d.k.steps - steps, if body == local { 1 } else { 2 });
             }
-            // A body reading both #1 and #2 needs the actual parent
-            // environment. Its key must agree with an ordinary syntax read.
+            // Captures #1 and #2 agree with an ordinary syntax read.
             let env = d.push(short, x).unwrap();
             let extended = d.push(env, 0).unwrap();
             let normal = d.eval(pair, extended, li).unwrap();
@@ -457,6 +456,39 @@ fn opening_a_body_can_find_its_capture_before_extending_the_environment() {
             };
             assert_eq!(d.body(scope, y).unwrap(), normal);
             assert_ne!(d.body(Scope { env: long, ..scope }, y).unwrap(), normal);
+        }
+    });
+}
+
+#[test]
+fn two_captures_ignore_only_the_gap() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let f = case.push(Bound(2));
+    let arg = case.push(Bound(0));
+    let body = case.push(App(f, arg));
+    let identity = case.push(Lambda(NameId::ANONYMOUS, prop, arg, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let x = d.eval(identity, 0, 0).unwrap();
+        let y = d.fresh(sort).unwrap();
+        let root = d.push(0, x).unwrap();
+        let left = d.push(root, x).unwrap();
+        let right = d.push(root, y).unwrap();
+        let full = d.push(left, y).unwrap();
+        for li in [NONE, 0] {
+            let id = d.eval(body, full, li).unwrap();
+            assert_eq!(id == y, li == 0); // Only the template may reduce.
+            let bindings = d.h.envs.len();
+            let scope = Scope {
+                body,
+                env: right,
+                li,
+            };
+            assert_eq!(d.body(scope, y).unwrap(), id);
+            assert_eq!(d.h.envs.len(), bindings);
+            assert_ne!(d.body(scope, x).unwrap(), id);
+            assert!(d.eval(body, right, li).is_err());
         }
     });
 }
@@ -678,6 +710,11 @@ fn level_reuse_keeps_the_raw_parent_and_the_exact_instance() {
     let join = level(LevelKind::Max(next, zero));
     let same = level(LevelKind::IMax(x, x));
     let dependent = level(LevelKind::IMax(next, y));
+    let a = case.push(Bound(0));
+    let b = case.push(Bound(1));
+    let pair = case.push(App(a, b));
+    let sort = case.push(Sort(y));
+    let call = case.push(App(pair, sort));
     case.run_with(&[u, v], |d| {
         let k = &mut d.k;
         let owner = super::super::super::InstanceOwner::Pair([u, v]);
@@ -704,6 +741,15 @@ fn level_reuse_keeps_the_raw_parent_and_the_exact_instance() {
         assert_eq!(k.subst_level(y, high).unwrap(), one);
         assert_eq!(k.subst_level(dependent, high).unwrap(), raw);
         assert_eq!(k.subst_level(dependent, low).unwrap(), zero);
+
+        // Two captures cannot displace a real universe substitution.
+        let t = d.eval(sort, 0, low).unwrap();
+        let env = d.push(0, t).unwrap();
+        let env = d.push(env, t).unwrap();
+        assert_ne!(
+            d.eval(call, env, low).unwrap(),
+            d.eval(call, env, high).unwrap()
+        );
     });
 }
 
@@ -2044,7 +2090,8 @@ fn the_source_index_can_be_rebuilt_without_losing_checked_types() {
         let reserved = d.reserved;
         assert_eq!(d.eval(prop, 0, NONE).unwrap(), sort);
         assert_eq!(d.eval(prop, 0, 0).unwrap(), sort);
-        assert_eq!(d.h.source.len(), 1);
+        assert_eq!(d.h.source[&(prop, 0, NONE)], sort);
+        assert_eq!(d.h.source[&(prop, 0, 0)], sort);
         assert_eq!(d.reserved, reserved);
 
         let ty = d.infer(sort).unwrap();
@@ -2073,6 +2120,10 @@ fn template_beta_never_discharges_a_discarded_source_argument() {
         let [p, q] = [(); 2].map(|_| d.fresh(sort).unwrap());
         for x in [p, q] {
             let env = d.push(0, x).unwrap();
+            if x == q {
+                // An earlier original must not prevent template beta either.
+                assert_ne!(d.eval(bad, env, NONE).unwrap(), x);
+            }
             assert_eq!(d.eval(bad, env, 0).unwrap(), x);
             assert!(d.finish(Ok(()), 0).unwrap());
             d.restore_graph().unwrap();
@@ -2380,17 +2431,18 @@ fn interrupted_evaluation_publishes_no_result() {
         let parent = d.push(0, g).unwrap();
         let env = d.push(parent, ty).unwrap();
         let before = d.reserved;
+        let entries = d.h.source.len();
         let bounds = d.k.limit;
         d.k.limit_total(d.k.steps);
         assert!(matches!(d.eval(app, env, NONE), Err(KErr::Abort)));
         d.k.restore_limit(bounds);
         assert_eq!(d.k.depth, 0);
         assert_eq!(d.reserved, before);
-        assert!(!d.h.source.contains_key(&(app, env, NONE)));
+        assert_eq!(d.h.source.len(), entries);
         // A failed first visit cannot authorize a cache hit. Retry
         // the original evaluation within this graph.
         let id = d.eval(app, env, NONE).unwrap();
-        assert_eq!(d.h.source[&(app, env, NONE)], id);
+        assert_eq!(d.h.source.len(), entries + 1);
         assert_eq!(id, d.apps(g, &[ty]).unwrap());
         let parked = d.reserved;
         let live = d.k.b.snapshot().live_capacity_bytes;

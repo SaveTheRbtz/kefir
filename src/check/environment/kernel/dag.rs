@@ -797,10 +797,8 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.k.steps_by(u64::from(skip))?;
         self.ancestor(env, skip)
     }
-    // A binder can leave its newest slot pending until a context miss.
-    // The key is either one captured value, an ancestor environment, or
-    // the whole environment. Only the last case needs the extension to
-    // probe. An ordinary read has no pending slot and compiles as before.
+    // Key by the values actually read when they fit in the source key.
+    // Only a full environment key needs a pending slot before a miss.
     #[inline(always)]
     fn read_scoped<const SRC: bool>(
         &mut self,
@@ -809,67 +807,73 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         li: u32,
         mut pending: Id,
     ) -> R<Id> {
-        let e = n.id();
-        // Both a range of zero and an empty mask ignore all bindings.
-        // No need to decode the representation or flags in this case.
+        let li = if li != NONE && !n.has_param() && !n.has_free() {
+            0
+        } else {
+            li
+        };
+        let mut instance = li;
         let capture = if !n.has_loose_bvars() {
             env = 0;
             pending = NONE;
             0
         } else {
             let mask = n.plain_binding_mask();
+            let offset = u32::from(pending != NONE);
             if pending != NONE {
                 let absent = mask.is_some_and(|m| m & 1 == 0);
                 cache_event!(DagAbsent, lookup(absent));
                 if absent {
-                    // Keep the existing canonical placeholder on a miss.
                     pending = 0;
-                } else if mask != Some(1) {
-                    env = self.push(env, pending)?;
-                    pending = NONE;
                 }
             }
             match mask {
-                Some(mask) if mask.is_power_of_two() => {
-                    let i = mask.trailing_zeros();
-                    if pending == NONE {
-                        self.slot(env, i)?
+                Some(m) if m.is_power_of_two() || (m.count_ones() == 2 && !n.has_param()) => {
+                    let first = m.trailing_zeros();
+                    let width = 32 - m.leading_zeros();
+                    self.k.steps_by(u64::from(width))?;
+                    let mut cursor = env;
+                    let x = if offset != 0 && first == 0 {
+                        pending
                     } else {
-                        self.k.step()?; // logical read of the pending slot
-                        if i == 0 {
-                            pending
-                        } else {
-                            self.slot(env, i - 1)?
-                        }
+                        self.h
+                            .captured_at(&mut cursor, first - offset)
+                            .ok_or(KErr::Unsupported)?
+                    };
+                    // The mask is fixed for each expression. With two captures
+                    // and no universe parameters, the instance word can hold
+                    // the other 31-bit value and the original/template bit.
+                    if width > first + 1 {
+                        let y = self
+                            .h
+                            .captured_at(&mut cursor, width - first - 2)
+                            .ok_or(KErr::Unsupported)?;
+                        instance = if SRC { TYPED_BIT | y } else { y };
+                    }
+                    x
+                }
+                Some(m) if m & 1 == 0 => {
+                    let skip = m.trailing_zeros();
+                    self.k.steps_by(u64::from(skip))?;
+                    self.ancestor(env, skip - offset)?
+                }
+                _ => {
+                    if pending != NONE {
+                        env = self.push(env, pending)?;
+                        pending = NONE;
+                    }
+                    if mask.is_none() {
+                        self.range_key(n, env)?
+                    } else {
+                        env
                     }
                 }
-                Some(mask) if mask & 1 == 0 => {
-                    let skip = mask.trailing_zeros();
-                    self.k.steps_by(u64::from(skip))?;
-                    let skip = skip - u32::from(pending != NONE);
-                    self.ancestor(env, skip)?
-                }
-                None => self.range_key(n, env)?,
-                _ => env,
             }
         };
-        let li = if li != NONE && !n.has_param() && !n.has_free() {
-            0
-        } else {
-            li
-        };
-        let key = (e, capture, li);
-        // Reusing an original lambda makes every template application
-        // rebuild its unreduced body. Keep the two closure modes distinct.
-        // A template must never satisfy an original occurrence.
-        let mut hit = self.h.source.get(&key);
-        if hit.is_none() && li == 0 && self.k.checked_context.is_none() {
-            hit = self
-                .h
-                .source
-                .get(&(e, capture, NONE))
-                .filter(|&&id| !matches!(self.node(id), Node::Lam(..)));
-        }
+        let key = (n.id(), capture, instance);
+        // Templates may reduce on entry. Only structural interning can
+        // share the result with an occurrence that still needs checking.
+        let hit = self.h.source.get(&key);
         cache_event!(DagSources, lookup(hit.is_some()));
         if let Some(&id) = hit {
             return Ok(id);
@@ -887,24 +891,20 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
 
     // Collect a wide application spine once, in reverse order.
     #[cold]
-    fn wide(&mut self, mut head: ExprId, suffix: &[u32], env: u32, li: u32) -> R<Id> {
+    fn wide(&mut self, mut head: Expression<'w>, suffix: &[u32], env: u32, li: u32) -> R<Id> {
         let mut args = Vec::new();
         let r = (|| {
             self.k.b.grow_vec(&mut args, suffix.len())?;
             args.extend(suffix.iter().rev().copied());
-            loop {
-                let node = self.k.exprs.get(head, self.k.b)?;
-                let Some((f, a)) = node.application_operands(self.k.b) else {
-                    break;
-                };
+            while let Some((f, a)) = head.application_operands(self.k.b) {
                 self.k.step()?;
                 let needed = args.len() + 1;
                 self.k.b.grow_vec(&mut args, needed)?;
                 args.push(a.slot());
-                head = f;
+                head = self.k.exprs.get(f, self.k.b)?;
             }
             args.reverse();
-            let f = self.eval(head, env, li)?;
+            let f = self.eval(head.id(), env, li)?;
             for x in args.iter_mut() {
                 *x = self.eval(ExprId::from_stored_original(*x), env, li)?;
             }
@@ -1000,35 +1000,41 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         }
     }
 
+    // Both evaluation and compilation flatten the same syntactic spine.
+    // One extra operand distinguishes an oversized call without allocating.
+    #[inline]
+    fn spine<'a>(
+        &mut self,
+        mut head: Expression<'w>,
+        ids: &'a mut [u32; MAX_ARITY + 1],
+    ) -> R<(Expression<'w>, &'a mut [u32])> {
+        let mut i = ids.len();
+        while i != 0
+            && let Some((f, arg)) = head.application_operands(self.k.b)
+        {
+            i -= 1;
+            ids[i] = arg.slot();
+            head = self.k.exprs.get(f, self.k.b)?;
+        }
+        Ok((head, &mut ids[i..]))
+    }
+
     #[inline(never)]
     fn build<const SRC: bool>(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
         let src = SRC;
         let li = if SRC { NONE } else { li };
+        if n.is_application() {
+            let mut ids = [0; MAX_ARITY + 1];
+            let (head, args) = self.spine(n, &mut ids)?;
+            if args.len() > MAX_ARITY {
+                return self.wide(head, args, env, li);
+            }
+            debug_assert!(!src || (head.id().slot() as usize) < self.source_end);
+            let f = self.read_row::<SRC>(head, env, li)?;
+            return self.read_call::<SRC>(f, args, env, li);
+        }
         let inst = if src { 0 } else { li };
         let tag = match n.kind(self.k.exprs, self.k.levels, self.k.b)? {
-            ExprKind::App(f, a) => {
-                // Flatten only syntactic application edges. Every supplied
-                // argument remains in the final graph, including redexes.
-                let mut ids = [0u32; MAX_ARITY + 1];
-                let mut i = ids.len() - 1;
-                ids[i] = a.slot();
-                let mut head = f;
-                let fun = loop {
-                    if i == 0 {
-                        return self.wide(head, &ids, env, li);
-                    }
-                    let node = self.k.exprs.get(head, self.k.b)?;
-                    let Some((fun, arg)) = node.application_operands(self.k.b) else {
-                        debug_assert!(!src || (head.slot() as usize) < self.source_end);
-                        // The spine walk already resolved this source slot.
-                        break self.read_row::<SRC>(node, env, li)?;
-                    };
-                    i -= 1;
-                    ids[i] = arg.slot();
-                    head = fun;
-                };
-                return self.read_call::<SRC>(fun, &mut ids[i..], env, li);
-            }
             ExprKind::Free(id) => return self.checked_free(id),
             ExprKind::Sort(l) => {
                 if src && l.slot() as usize >= self.source_levels {

@@ -59,7 +59,7 @@ pub(super) struct Heap {
     pub(super) locals: Vec<Id>,
     index: Directory,
     pub(super) code: Vec<u32>,
-    // Source expression, captured bindings, and universe instance.
+    // Expression, captures, and universe instance or second capture.
     pub(super) source: Map<(ExprId, u32, u32), Id>,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
@@ -229,7 +229,7 @@ impl Heap {
     }
 
     #[inline]
-    fn captured_at(&self, env: &mut u32, skip: u32) -> Option<Id> {
+    pub(super) fn captured_at(&self, env: &mut u32, skip: u32) -> Option<Id> {
         for _ in 0..skip {
             if *env == 0 {
                 return None;
@@ -380,9 +380,10 @@ impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn mk(&mut self, n: Node) -> R<Id> {
         let (owner, hash) = match n {
-            // Every stolen branch opens its single inherited context
-            // once. Each source binder introduces a distinct variable.
-            Node::Inherited(..) | Node::InheritedLet(..) => return self.publish(None, n),
+            // Inherited bindings and computed naturals have fresh identities.
+            Node::Inherited(..) | Node::InheritedLet(..) | Node::Wide(_) => {
+                return self.publish(None, n);
+            }
             Node::Var(rank, ty) => (ty, fingerprint([0, rank, ty])),
             Node::Sort(l) => (0, fingerprint([1, l.slot()])),
             Node::Const(ci, li) => {
@@ -408,7 +409,6 @@ impl Dag<'_, '_, '_, '_> {
             ),
             Node::Proj(ci, i, x) => (x, fingerprint([7, ci, i, x])),
             Node::Lit(e) => (0, fingerprint([8, e.slot()])),
-            Node::Wide(i) => (0, fingerprint([13, i])),
             Node::Small(a, b) => (0, fingerprint([11, a, b])),
             Node::Ascribed(ty, x) => (ty.max(x), fingerprint([12, ty, x])),
             // Applications must compare the actual edges, never their offsets.

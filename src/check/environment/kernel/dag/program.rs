@@ -97,18 +97,11 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         cache_event!(DagProgramRun, lookup(true));
         cache_event!(DagProgramWords, score(true, u64::from(inputs)));
         // Preserve the beta span. Charge all additional instruction reads.
-        self.k.steps_by(u64::from(inputs) + 1)?;
         let len = header & 255;
-        self.k.steps_by(u64::from(len))?;
+        self.k.steps_by(u64::from(inputs) + 1 + u64::from(len))?;
         let pc = start + 1;
-        let end = pc + len as usize;
-        let flat = self.h.code[pc] >= CALL;
-        cache_event!(DeltaFlat, lookup(flat));
-        let value = if flat {
-            self.run_flat(pc, end, args, NONE)?
-        } else {
-            self.run_piece(pc, end, args, inputs)?
-        };
+        cache_event!(DeltaFlat, lookup(self.h.code[pc] >= CALL));
+        let value = self.run_piece(pc, pc + len as usize, args, inputs, NONE)?;
         self.apps_from(value, args.after(inputs))
     }
 
@@ -161,47 +154,36 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let result = loop {
             let end = start + ends.trailing_zeros() as usize + 1;
             ends &= ends - 1;
-            // Only literals and argument indices can stand alone.
-            cache_event!(SignatureFlat, lookup(self.h.code[pc] >= CALL));
-            let value = if end == pc + 1 {
-                self.operand(self.h.code[pc], args)
-            } else if self.h.code[pc] >= CALL {
-                // The last piece computes the result. Only a full
-                // structural match can reuse the caller's expectation.
-                let hint = if ends == 0 {
-                    expected
+            let flat = self.h.code[pc] >= CALL;
+            cache_event!(SignatureFlat, lookup(flat));
+            let hint = if ends == 0 {
+                expected
+            } else if flat {
+                // A lambda needs its domain. Other operands can establish
+                // their intrinsic type before the domain is instantiated.
+                let arg = self.arg(args, checked);
+                let ty = self.info(arg).ty();
+                if ty == NONE && !matches!(self.node(arg), Node::Lam(..)) {
+                    self.infer(arg)?
                 } else {
-                    let arg = self.arg(args, checked);
-                    // A lambda can use the domain to check its body.
-                    // For other terms, finish checking the original before
-                    // comparing its type. A conversion-only memo is insufficient.
-                    let ty = self.info(arg).ty();
-                    if ty == NONE && !matches!(self.node(arg), Node::Lam(..)) {
-                        self.infer(arg)?
-                    } else {
-                        ty
-                    }
-                };
-                cache_event!(SignatureHint, lookup(hint != NONE));
-                let domain = self.run_flat(pc, end, args, hint)?;
-                if ends != 0 && hint != NONE {
-                    // The operand's intrinsic type is already verified.
-                    if hint != domain {
-                        self.verify_equal(hint, domain)?;
-                    }
-                    checked += 1;
-                    pc = end;
-                    continue;
+                    ty
                 }
-                domain
             } else {
-                self.run_piece(pc, end, args, checked)?
+                NONE
             };
+            if flat {
+                cache_event!(SignatureHint, lookup(hint != NONE));
+            }
+            let value = self.run_piece(pc, end, args, checked, hint)?;
             if ends == 0 {
                 debug_assert_eq!(checked, args.len);
                 break value;
             }
-            self.check(self.arg(args, checked), value)?;
+            if hint == NONE {
+                self.check(self.arg(args, checked), value)?;
+            } else if hint != value {
+                self.verify_equal(hint, value)?;
+            }
             checked += 1;
             pc = end;
         };
@@ -265,10 +247,21 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         self.apps(f, actual)
     }
 
+    #[inline]
+    fn run_piece(&mut self, pc: usize, end: usize, args: Args, inputs: u32, hint: Id) -> R<Id> {
+        if end == pc + 1 {
+            Ok(self.operand(self.h.code[pc], args))
+        } else if self.h.code[pc] >= CALL {
+            self.run_flat(pc, end, args, hint)
+        } else {
+            self.run_nested(pc, end, args, inputs)
+        }
+    }
+
     // Read by offset. A nested call can grow the code vector and
     // invalidate a slice. Compilation emits only complete expressions,
     // each leaving exactly one value, and every push costs a word.
-    fn run_piece(&mut self, mut pc: usize, end: usize, args: Args, inputs: u32) -> R<Id> {
+    fn run_nested(&mut self, mut pc: usize, end: usize, args: Args, inputs: u32) -> R<Id> {
         let mut stack = [0; WORDS];
         let mut top = 0;
         while pc < end {
@@ -373,13 +366,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let end = at + 1 + bits as usize;
         self.k.steps_by((end - pc) as u64)?;
         let prefix = args.take(arity);
-        let value = if pc + 1 == end {
-            self.operand(self.h.code[pc], prefix)
-        } else if self.h.code[pc] >= CALL {
-            self.run_flat(pc, end, prefix, NONE)?
-        } else {
-            self.run_piece(pc, end, prefix, arity)?
-        };
+        let value = self.run_piece(pc, end, prefix, arity, NONE)?;
         if arity == args.len {
             Ok(Some(value))
         } else {
@@ -580,33 +567,26 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         result
     }
 
-    fn compile_node(&mut self, p: &mut Program, n: Expression<'_>, root: bool) -> R<bool> {
-        let e = n.id();
+    fn compile_node(&mut self, p: &mut Program, n: Expression<'w>, root: bool) -> R<bool> {
         if n.is_application() {
             // Match the inline application width. Wider source spines
             // follow their usual constructor, including its beta policy.
-            let mut operands = [e; MAX_ARITY + 1];
-            let mut base = operands.len();
-            let mut node = n;
-            while let Some((f, x)) = node.application_operands(self.k.b) {
-                self.k.step()?;
-                if base == 1 {
-                    return Ok(false);
-                }
-                base -= 1;
-                operands[base] = x;
-                node = self.k.exprs.get(f, self.k.b)?;
+            let mut operands = [0; MAX_ARITY + 1];
+            let (node, args) = self.spine(n, &mut operands)?;
+            let arity = args.len();
+            self.k.steps_by(arity as u64)?;
+            if arity > MAX_ARITY {
+                return Ok(false);
             }
             let start = p.len;
             if !self.compile_piece(p, node.id(), false)? {
                 return Ok(false);
             }
-            for &x in &operands[base..] {
-                if !self.compile_piece(p, x, false)? {
+            for &x in args.iter() {
+                if !self.compile_piece(p, ExprId::from_stored_original(x), false)? {
                     return Ok(false);
                 }
             }
-            let arity = operands.len() - base;
             let mut op = CALL | arity as u32;
             // Each operand emits at least one word. Equality proves they
             // are all leaves, without mistaking an immediate for an opcode.

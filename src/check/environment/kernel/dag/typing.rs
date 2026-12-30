@@ -1462,16 +1462,17 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         let h = d.fresh(p).unwrap();
         let env = d.push(0, h).unwrap();
         let exact = d.eval(alias, 0, NONE).unwrap();
-        // The identity instance may receive an unreduced original.
-        assert_eq!(d.eval(alias, 0, 0).unwrap(), exact);
+        // A template reduces even when the unreduced original is cached.
+        assert_eq!(d.eval(alias, 0, 0).unwrap(), p);
         assert_eq!(d.whnf(exact).unwrap(), p);
         let first = d.eval(annotated, env, NONE).unwrap();
-        assert_eq!(d.eval(annotated, env, 0).unwrap(), first);
+        assert_eq!(d.eval(annotated, env, 0).unwrap(), h);
         let other = d.fresh(p).unwrap();
         let outer = d.push(0, other).unwrap();
         let changed = d.eval(annotated, outer, 0).unwrap();
         assert_eq!(d.whnf(changed).unwrap(), other);
         let t = d.eval(annotated, env, NONE).unwrap();
+        assert_eq!(t, first);
         assert_ne!(exact, p);
         assert_eq!(d.known(t).unwrap(), exact);
         assert_eq!(d.info(t).ty(), NONE);
@@ -1504,7 +1505,8 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(mark, d.next_local);
     assert_eq!(d.k.depth, 0);
     let pi = d.eval(family, 0, NONE).unwrap();
-    assert_eq!(d.eval(family, 0, 0).unwrap(), pi);
+    let template = d.eval(family, 0, 0).unwrap();
+    d.verify_equal(pi, template).unwrap();
     let lam = d.eval(term, 0, NONE).unwrap();
     d.infer(pi).unwrap();
     let intrinsic = d.known(lam).unwrap();
