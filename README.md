@@ -23,7 +23,9 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `8b66af3`
 | [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **9.6 ± 0.2** | 501.3 ± 5.5 | 3.02 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.3 ± 0.4** | 735.2 ± 1.1 | 3.55 |
 | [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.56 ± 0.05** | 569.4 ± 3.7 | 4.41 |
+| [DeepMind Formal Papers (two PaperLib roots)](https://github.com/google-deepmind/formal-papers/tree/829bf655c57354b315b04986a4be2a6d4e7388a4) | 1/1 | **8.1 ± 0.1** | 406.9 ± 4.0 | 3.13 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **7.7 ± 0.3** | 399.2 ± 12.5 | 6.14 |
+| [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **7.0 ± 0.1** | 402.4 ± 1.6 | 3.52 |
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **3.7 ± 0.1** | 228.3 ± 1.9 | 3.44 |
 | [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **3.56 ± 0.04** | 202.6 ± 1.0 | 3.57 |
 

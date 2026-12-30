@@ -387,7 +387,8 @@ Three rows measure selected parts of a repository.
   megatheorem and the latter imports TauCeti and Mathlib.
 
 We also checked these three exports with one worker on Linux and an 18 GiB
-limit per input. Lean US Law reported 157,851 declarations and four assumed
+limit per input. Each Windows pass matched the Linux declaration counts
+and axiom lists. Lean US Law reported 157,851 declarations and four assumed
 axioms. TensorLean reported 418,310 and seven, including `Lean.trustCompiler`.
 PaperLib reported 530,476 and five, including the private axiom for
 `cwrPair_eq_of_reidemeisterEquiv`. All three listed `sorryAx`. These are
