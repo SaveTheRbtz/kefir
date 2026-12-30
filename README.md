@@ -36,9 +36,10 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-[Later Arena checks](scripts/bench/README.md#sharing-a-proof-queue)
-on `8c683ab` averaged **15.80 ± 0.28 s** over six passes on the shared
-24-thread Zen 3 host. The table keeps one binary for all projects.
+[Later Arena checks](scripts/bench/README.md#reusing-computed-numerals)
+on `274cf97` averaged **15.74 ± 0.25 s** over six passes on the shared
+24-thread Zen 3 host. Two separate passes matched all 514 expected
+reports with an 8 GiB limit per input. The table keeps one binary for all projects.
 That sweep stopped before
 [Fermat and full GRH](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
 finished. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage) have

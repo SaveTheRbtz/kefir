@@ -584,6 +584,51 @@ pairs. From `f37f1b4` to `2d52d60` the mean paired time changes were
 zero (−23.1% to +12.7% and −6.2% to +13.3%). These samples establish
 no library speedup. Full Fermat timings above predate these changes.
 
+### Reusing computed numerals
+
+When arithmetic folds a chain of `Nat.succ` constructors, the
+[evaluator](../../src/check/environment/kernel/dag/reduce.rs) saves the
+number in the root's existing normalization slot. Later arithmetic can
+reuse its digits. Type checking still examines the original application.
+
+On Arena's `perf/gf3-matrix-product`, this reduced peak managed capacity
+from **9.32 to 7.33 GiB**. At [8 GiB per input](evidence/numeral-limit.csv)
+the previous checker declined that proof for storage. The new checker
+verified all 370 declarations. The result held on Intel in isolation and
+on Zen 3 in both orders of the full suite. On Zen 3 the other 513 reports
+matched the reference in all four passes.
+
+In [six Intel pairs](evidence/numeral-gf3.csv) on that one input at 48 GiB,
+peak RSS fell by 1,174 ± 4 MiB and user instructions fell by
+260.0 ± 2.8 million. These runs included `perf stat`.
+
+| [Full Arena on Zen 3](evidence/arena-numerals.csv) | Wall (s) | CPU (s) | Mean peak RAM (GiB) | Instructions (billions) |
+| --- | ---: | ---: | ---: | ---: |
+| Before, `8c683ab` | 15.91 ± 0.22 | 323.19 ± 6.92 | 7.97 ± 0.13 | 1,099.28 ± 11.46 |
+| Reuse, `274cf97` | 15.74 ± 0.25 | 318.60 ± 5.63 | 7.55 ± 0.30 | 1,099.52 ± 27.26 |
+
+The baseline binary came from `8c683ab`. The intervening commit
+`776370b` changed documentation and evidence only. Each fresh process
+checked 514 inputs at 96 GiB per input with 24 logical CPUs. Every pass
+matched 273 accepts, 225 rejects and 16 input errors. Six uninstrumented
+pairs used the same fixed PGO binaries. Each binary ran first in three
+pairs. Three separate pairs used ETW instruction counters.
+Intervals are two-sided 95% Student intervals over runs of those binaries.
+Peak RAM is the process high-water mark. The managed limit applies to
+each input separately.
+
+The paired savings were **0.42 ± 0.29 GiB** of peak RAM and
+4.60 ± 4.05 CPU-seconds. The changes in elapsed time (−0.17 ± 0.35 s)
+and instructions (+0.24 ± 34.34 billion) remain unresolved.
+Other processes used 0.64–2.53 CPUs during individual timed passes.
+
+On Intel, two full-suite counter pairs at 48 GiB showed peak RSS savings
+of 1.50 and 1.51 GiB. The change in user instructions was
+−1.19 ± 3.41 billion. Both direct timing batches exceeded the background
+load allowance for the [ten-second target](PERFORMANCE.md). The CSV
+retains those measurements as diagnostics. Its `other_cpus` column
+includes the controlled competitor when present.
+
 ### Sharing a proof queue
 
 Workers claim adjacent proofs in publication order. Each claim takes the
