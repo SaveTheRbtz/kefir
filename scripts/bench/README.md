@@ -645,6 +645,53 @@ and gives a worker helping a nested join a chance to resume its proof.
 Workers stop at the first failure in their range. Earlier claims still
 resolve in declaration order.
 
+#### Input buffer growth
+
+The decoder starts with 64 KiB. After consuming a full chunk it can
+double the buffer up to 1 MiB. The new size must fit in 1/256 of the
+input budget. Across the 514 exports, the same 13,924,826,805 admitted
+bytes fit into 13,975 logical chunks instead of 212,898. A pipe can
+supply one chunk in many reads.
+
+[Paired Arena runs](evidence/arena-reader.csv) compare fixed native
+synthetic PGO builds of `77df881` and `21e832e`. All 514 reports matched.
+On the shared 24-thread Zen 3 host with 96 GiB per input, we repeated
+AB, BA, BA, AB three times for direct timings. Other work used
+0.27–0.57 CPUs. Four separate ETW pairs measured instructions and
+context switches. Intervals use paired log ratios and Student's t.
+They cover run variation for these images.
+
+| Metric | Fixed 64 KiB | Growing | Paired change (95% CI) |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 15.34 | 15.12 | −1.47% [−2.84%, −0.07%] |
+| CPU (s) | 312.55 | 307.63 | −1.56% [−3.24%, +0.15%] |
+| Peak working set (GiB) | 6.85 | 6.88 | +0.48% [−2.75%, +3.81%] |
+| Instructions (billions) | 1,076.85 | 1,047.27 | −2.75% [−5.03%, −0.41%] |
+| Context switches | 195,581 | 105,040 | −46.45% [−63.71%, −20.98%] |
+
+[One scheduler trace per build](evidence/arena-reader-occupancy.csv)
+placed most of the difference in switches after 12 seconds
+(155,970 to 51,790). Time with no runnable checker thread for an
+available CPU stayed close at 46.19 and 45.55 CPU-seconds. The first
+three seconds still had substantial idle capacity.
+
+Both builds matched all 514 reports twice at 8 GiB per input. The GF3
+matrix product reached 7.33 GiB of managed capacity on both. In
+[single-worker checks at tighter limits](evidence/arena-reader-pressure.csv)
+we compared all inputs at 2 and 3 MiB and the 83 inputs over 64 KiB
+at six more limits. Allowing growth without the budget fraction caused
+39 extra declines at 2 MiB. The bounded version preserved all 1,526
+outcomes. At 32 MiB five declines stopped at different input positions.
+
+Two Intel `perf` pairs on eight logical CPUs measured **0.66% more**
+user instructions [0.45%, 0.88%]. Both direct pairs and a pair with a
+controlled CPU competitor exceeded the background load allowance of
+0.2 CPUs for the [ten-second target](PERFORMANCE.md). The growing reader
+took longer under contention, with more background work during that run,
+including trace analysis. Those timings cannot isolate a reader effect.
+The CSV includes the competitor in `other_cpus` and records its CPU time
+separately in `rival_cpu_s`.
+
 #### One range per task
 
 Previously a consumer kept taking ranges until the queue drained or the

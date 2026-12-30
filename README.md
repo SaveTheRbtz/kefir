@@ -36,8 +36,8 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-[Later Arena checks](scripts/bench/README.md#one-range-per-task)
-on `77df881` averaged **15.28 ± 0.15 s** over six passes on the shared
+[Later Arena checks](scripts/bench/README.md#input-buffer-growth)
+on `21e832e` averaged **15.12 ± 0.19 s** over twelve passes on the shared
 24-thread Zen 3 host. Two separate passes matched all 514 expected
 reports with an 8 GiB limit per input. The table keeps one binary for all projects.
 That sweep stopped before

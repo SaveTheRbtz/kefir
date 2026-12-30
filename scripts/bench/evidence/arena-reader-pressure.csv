@@ -1,0 +1,9 @@
+limit_mib,cases,before_declines,after_declines,different_outcome,different_progress,different_peak,uncapped_declines
+2,514,40,40,0,0,0,79
+3,514,36,36,0,0,0,36
+4,83,27,27,0,0,0,29
+6,83,23,23,0,0,0,24
+8,83,22,22,0,0,0,22
+12,83,21,21,0,0,0,21
+16,83,18,18,0,0,0,19
+32,83,15,15,0,5,83,15
