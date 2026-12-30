@@ -603,11 +603,12 @@ successful checks.
 
 Each graph has one [source index](../../src/check/environment/kernel/dag.rs).
 It maps an expression, its captured bindings and its universe instance
-to a value ID or the verified type of an original application. A [compiled
-signature](../../src/check/environment/kernel/dag/program.rs) can verify an
-operand recursively without retaining its value when no later domain or
-result uses it. A later value request builds the application once and keeps
-its verified type. Growth charges both tables until the old allocation is freed.
+to a value ID or the verified type of an original application. Graph calls
+[compile signatures](../../src/check/environment/kernel/dag/program.rs) on
+reuse. A source check can use an existing program to verify an operand
+recursively without retaining its value when no later domain or result uses
+it. A later value request builds the application once and keeps its verified
+type. Growth charges both tables until the old allocation is freed.
 [Private columns](../../src/syntax/column.rs) start as ordinary vectors.
 On Linux and 64-bit Windows they move to stable storage when they grow
 past 64 KiB. Published syntax always has a stable address.

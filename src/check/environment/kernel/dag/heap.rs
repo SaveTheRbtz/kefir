@@ -1,5 +1,5 @@
 //! Graph-local structural identities. Only the immutable part of a row
-//! participates in interning. A source hit recovers a node, never a judgment.
+//! participates in interning. The source index can also retain a verified type.
 
 use super::directory::Directory;
 use super::*;
@@ -60,7 +60,7 @@ pub(super) struct Heap {
     index: Directory,
     pub(super) code: Vec<u32>,
     // Expression, captures, and universe instance or second capture.
-    // Each word is a value or a tagged, verified source type (see resolve).
+    // Each word encodes one Term.
     pub(super) source: Map<(ExprId, u32, u32), u32>,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }

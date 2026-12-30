@@ -2683,6 +2683,9 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
     }
     c.define(name, &[], ty, body);
     let combine = c.push(Constant(name, &[]));
+    let other = c.name("other");
+    c.define(other, &[], ty, body);
+    let other = c.push(Constant(other, &[]));
     let identity = c.push(Pi(n, x, y, Explicit));
     let goal = c.push(Pi(n, prop, identity, Explicit));
     let head = c.push(App(combine, goal));
@@ -2701,6 +2704,15 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
         let expected = d.eval(goal, 0, NONE).unwrap();
         let proof = d.eval(leaf, 0, NONE).unwrap();
         warm_signature(d, combine, &[expected, proof, proof]);
+        // Two heads can share a program. A provisional type on the
+        // second head still cannot authorize a direct check.
+        let f = d.eval(other, 0, NONE).unwrap();
+        let ty = d.known(f).unwrap();
+        assert!(address(d.info(ty).whnf).is_some());
+        let mut ids = [goal.slot(), leaf.slot(), leaf.slot()];
+        assert_eq!(d.direct_signature(f, &mut ids, 0, expected).unwrap(), None);
+        assert_eq!(d.info(f).ty(), NONE);
+
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 100);
         assert!(matches!(d.source_term(root, 0, expected), Err(KErr::Abort)));

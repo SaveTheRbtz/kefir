@@ -32,6 +32,14 @@ mod typing;
 // Zero is a value ID. NONE is reserved throughout the kernel.
 type Id = u32;
 
+// A type request accepts either a verified type or a value still to
+// check. NONE means the caller has no expected type to offer as a hint.
+#[derive(Clone, Copy)]
+enum Demand {
+    Value,
+    Type(Id),
+}
+
 // Only original syntax can yield a verified intrinsic type without a
 // value. The source index stores it in the same word, tagged at the edge.
 #[derive(Clone, Copy)]
@@ -40,6 +48,23 @@ enum Term {
     Verified(Id),
 }
 impl Term {
+    fn encode(self) -> R<u32> {
+        match self {
+            Self::Value(v) => Ok(v),
+            Self::Verified(ty) if ty < CHECKED_LAMBDA => Ok(TYPED_BIT | ty),
+            _ => no(),
+        }
+    }
+
+    fn decode<const SRC: bool>(word: u32) -> Self {
+        if SRC && word >= TYPED_BIT {
+            Self::Verified(word ^ TYPED_BIT)
+        } else {
+            debug_assert!(word < TYPED_BIT);
+            Self::Value(word)
+        }
+    }
+
     fn value(self) -> R<Id> {
         match self {
             Self::Value(v) => Ok(v),
@@ -660,9 +685,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             {
                 return Ok(id);
             }
-            self.resolve::<true>(row, s.env, NONE, arg, None)?.value()
+            self.resolve::<true>(row, s.env, NONE, arg, Demand::Value)?
+                .value()
         } else {
-            self.resolve::<false>(row, s.env, s.li, arg, None)?.value()
+            self.resolve::<false>(row, s.env, s.li, arg, Demand::Value)?
+                .value()
         }
     }
     // A motive often repeats the checked statement under extra binders.
@@ -778,7 +805,8 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
-        self.resolve::<SRC>(n, env, li, NONE, None)?.value()
+        self.resolve::<SRC>(n, env, li, NONE, Demand::Value)?
+            .value()
     }
 
     // The caller charges the entire skipped distance, including any
@@ -812,13 +840,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i).map(Term::Value);
         }
-        self.resolve::<true>(n, env, NONE, NONE, Some(hint))
+        self.resolve::<true>(n, env, NONE, NONE, Demand::Type(hint))
     }
 
     // Key by the values actually read when they fit in the source key.
     // Only a full environment key needs a pending slot before a miss.
-    // None demands a value. With a hint (possibly NONE for inference),
-    // a verified type suffices and a later value request can upgrade it.
     #[inline(always)]
     fn resolve<const SRC: bool>(
         &mut self,
@@ -826,7 +852,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         mut env: u32,
         li: u32,
         mut pending: Id,
-        hint: Option<Id>,
+        demand: Demand,
     ) -> R<Term> {
         let li = Scope::instance(n, li);
         let mut instance = li;
@@ -894,38 +920,29 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         let key = (n.id(), capture, instance);
         // Templates may reduce on entry. Only structural interning can
         // share the result with an occurrence that still needs checking.
-        let hit = self.h.source.get(&key).copied();
+        let hit = self.h.source.get(&key).copied().map(Term::decode::<SRC>);
         cache_event!(DagSources, lookup(hit.is_some()));
-        if let Some(word) = hit {
-            if word < TYPED_BIT {
-                return Ok(Term::Value(word));
-            }
-            debug_assert!(SRC && n.is_application());
-            if hint.is_some() {
-                return Ok(Term::Verified(word ^ TYPED_BIT));
-            }
-        }
+        let verified = match (hit, demand) {
+            (Some(Term::Verified(ty)), Demand::Value) => Some(ty),
+            (Some(term), _) => return Ok(term),
+            _ => None,
+        };
         if pending != NONE {
             env = self.push(env, pending)?;
         }
         self.k.enter()?;
         let result = if n.is_application() {
-            self.build_application::<SRC>(n, env, li, hint)
+            self.build_application::<SRC>(n, env, li, demand)
         } else {
             self.build::<SRC>(n, env, li).map(Term::Value)
         };
         self.k.leave();
         let term = result?;
-        let word = match term {
-            Term::Value(v) => {
-                if let Some(tag) = hit {
-                    self.info_mut(v)?.verify(tag ^ TYPED_BIT);
-                }
-                v
-            }
-            Term::Verified(ty) if ty < CHECKED_LAMBDA => TYPED_BIT | ty,
-            _ => return no(),
-        };
+        if let Some(ty) = verified {
+            debug_assert!(SRC && n.is_application());
+            self.info_mut(term.value()?)?.verify(ty);
+        }
+        let word = term.encode()?;
         map_put(self.k.b, &mut self.reserved, &mut self.h.source, key, word)?;
         Ok(term)
     }
@@ -1066,7 +1083,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         n: Expression<'w>,
         env: u32,
         li: u32,
-        hint: Option<Id>,
+        demand: Demand,
     ) -> R<Term> {
         let mut ids = [0; MAX_ARITY + 1];
         let (head, args) = self.spine(n, &mut ids)?;
@@ -1077,7 +1094,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         let f = self.read_row::<SRC>(head, env, li)?;
         if SRC
             && !self.preserve_syntax
-            && let Some(expected) = hint
+            && let Demand::Type(expected) = demand
             && matches!(self.node(f), Node::Const(..))
             && let Some(ty) = self.direct_signature(f, args, env, expected)?
         {
