@@ -16,6 +16,7 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `8b66af3`
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 514/514 | **15.5 ± 0.7** | 1,020.7 ± 5.7 | 7.00 |
+| [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.3 ± 0.4** | 735.2 ± 1.1 | 3.55 |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)

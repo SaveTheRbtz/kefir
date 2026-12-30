@@ -257,6 +257,222 @@
       "oracle_sha256": "ed3ccaee828de4aee45ddd81e68629013ec3f3a30ba2bbf4d5e127b391a3119b",
       "report_sha256": "935d5376ecdd3676d7322f39f0ece979c0311cf8d3ca6d9afe11638230ca816e",
       "judgment_sha256": "cdee24a62d45bc7171bf6bc989ec5f7da6dd143efe10ec15315575251e0869d4"
+    },
+    {
+      "utc": "2026-12-30T22:16:15.377840+00:00",
+      "seconds": 9.63179410000157,
+      "peak": 3807514624,
+      "sampled_peak": 3741519872,
+      "median": 3032094720.0,
+      "samples": 192,
+      "period": 0.05,
+      "max_gap": 0.10841540001274552,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "157851",
+        "accounting": {
+          "input_bytes": "455664819",
+          "records": "8506624",
+          "work_charged": "12136676409",
+          "peak_live_capacity_bytes": "3361980506"
+        }
+      },
+      "instructions": 735310227263,
+      "switches": 74379,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 199.1875,
+      "read_bytes": 455664819,
+      "process_exit": 0,
+      "task": "uslaw",
+      "group": "library",
+      "block": 0,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 455664819,
+      "input": "64a9d7c7f3dd46b05a2ef613090624e0203625616eb756a533a6fdf47e8aad1c",
+      "report_sha256": "1501a53f7668035b6c3cf19a82d3dd19e9d14015abf425360c7320bca7d431a0",
+      "judgment_sha256": "755bb0c159c114cff10f63692c0922aee316c902d0444a488f04f751a73beb93"
+    },
+    {
+      "utc": "2026-12-30T22:16:25.068087+00:00",
+      "seconds": 9.264170900001773,
+      "peak": 3757039616,
+      "sampled_peak": 3679879168,
+      "median": 3116271616.0,
+      "samples": 184,
+      "period": 0.05,
+      "max_gap": 0.12169370001356583,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "157851",
+        "accounting": {
+          "input_bytes": "455664819",
+          "records": "8506624",
+          "work_charged": "12162742179",
+          "peak_live_capacity_bytes": "3310626866"
+        }
+      },
+      "instructions": 735871558120,
+      "switches": 75175,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 197.109375,
+      "read_bytes": 455664819,
+      "process_exit": 0,
+      "task": "uslaw",
+      "group": "library",
+      "block": 1,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 455664819,
+      "input": "64a9d7c7f3dd46b05a2ef613090624e0203625616eb756a533a6fdf47e8aad1c",
+      "report_sha256": "9638e2658512f25c8e1e686d5b3e0b6690cc0fc78b28f37bfbae1baf239a806c",
+      "judgment_sha256": "755bb0c159c114cff10f63692c0922aee316c902d0444a488f04f751a73beb93"
+    },
+    {
+      "utc": "2026-12-30T22:16:34.393009+00:00",
+      "seconds": 9.45218800001021,
+      "peak": 3638071296,
+      "sampled_peak": 3617722368,
+      "median": 3100831744.0,
+      "samples": 188,
+      "period": 0.05,
+      "max_gap": 0.09199489999446087,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "157851",
+        "accounting": {
+          "input_bytes": "455664819",
+          "records": "8506624",
+          "work_charged": "12154558057",
+          "peak_live_capacity_bytes": "3245673270"
+        }
+      },
+      "instructions": 734171178919,
+      "switches": 87884,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 196.78125,
+      "read_bytes": 455664819,
+      "process_exit": 0,
+      "task": "uslaw",
+      "group": "library",
+      "block": 2,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 455664819,
+      "input": "64a9d7c7f3dd46b05a2ef613090624e0203625616eb756a533a6fdf47e8aad1c",
+      "report_sha256": "b0a04020235e9f430bb62ba2e59e90688e0531ec1b35e09a29566a71062ed33d",
+      "judgment_sha256": "755bb0c159c114cff10f63692c0922aee316c902d0444a488f04f751a73beb93"
+    },
+    {
+      "utc": "2026-12-30T22:16:43.909227+00:00",
+      "seconds": 9.02256430000125,
+      "peak": 3714805760,
+      "sampled_peak": 3613212672,
+      "median": 3150348288,
+      "samples": 179,
+      "period": 0.05,
+      "max_gap": 0.10444410001218785,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "157851",
+        "accounting": {
+          "input_bytes": "455664819",
+          "records": "8506624",
+          "work_charged": "12150773515",
+          "peak_live_capacity_bytes": "3339943070"
+        }
+      },
+      "instructions": 735323137670,
+      "switches": 96759,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 198.921875,
+      "read_bytes": 455664819,
+      "process_exit": 0,
+      "task": "uslaw",
+      "group": "library",
+      "block": 3,
+      "budget": 96,
+      "revision": "8b66af3710f4a77e03668836baef407c4ff4a968",
+      "binary": "9D4520FCADD694CB0467702A0F47F1DE0F3DD8A7DF2A636AD35BE176D5326DB5",
+      "source": "903e39a8a85aac2ac86d7a33da6d269958dc5930e17e76644ddb354ffb112968",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 455664819,
+      "input": "64a9d7c7f3dd46b05a2ef613090624e0203625616eb756a533a6fdf47e8aad1c",
+      "report_sha256": "32bb055ecedaf726100db5098c05f4170c63fa60b8a901a6cd28d23d1acc88dd",
+      "judgment_sha256": "755bb0c159c114cff10f63692c0922aee316c902d0444a488f04f751a73beb93"
     }
   ]
 }
