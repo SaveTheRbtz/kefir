@@ -1,6 +1,8 @@
 //! Bounded physical-line input for the decoder. This does not validate
 //! JSON, UTF-8, blank lines, metadata or record fields; the scanner must do so.
-use crate::resource::{Budget, INPUT_BYTES, READER_BUFFER_BYTES, RECORD_BYTES, ResourceError};
+use crate::resource::{
+    Budget, INITIAL_READER_BYTES, INPUT_BYTES, READER_BUFFER_BYTES, RECORD_BYTES, ResourceError,
+};
 use std::io::{ErrorKind, Read};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,7 +33,7 @@ pub(crate) struct Framer<'a, R: Read> {
     record_limit: usize,
 }
 
-/// The logical record is either already contiguous in the fixed read chunk or
+/// The logical record is either already contiguous in the current read chunk or
 /// assembled in `record` after crossing a chunk boundary.  Indices, rather
 /// than a borrowed slice, let `next` finish all accounting before borrowing
 /// either backing store.
@@ -43,11 +45,11 @@ enum Frame {
 
 impl<'a, R: Read> Framer<'a, R> {
     pub(crate) fn new(reader: &'a mut R, b: &mut Budget) -> Result<Self, FrameError> {
-        // Initialize one fixed buffer and prepay its two flat cleanup actions.
-        b.charge_work(READER_BUFFER_BYTES as u64 + 3)?;
+        // Initialize the first buffer and prepay its two flat cleanup actions.
+        b.charge_work(INITIAL_READER_BYTES as u64 + 3)?;
         let mut chunk = Vec::new();
-        b.grow_vec(&mut chunk, READER_BUFFER_BYTES)?;
-        chunk.resize(READER_BUFFER_BYTES, 0);
+        b.grow_vec(&mut chunk, INITIAL_READER_BYTES)?;
+        chunk.resize(INITIAL_READER_BYTES, 0);
         Ok(Self {
             reader,
             chunk,
@@ -206,12 +208,23 @@ impl<'a, R: Read> Framer<'a, R> {
         if self.eof {
             return Ok(false);
         }
-        // A pipe can stay open indefinitely while proofs need the space.
-        b.return_spare();
         if self.pos == self.chunk.len() {
             self.pos = 0;
             self.end = 0;
+            // Double only on full logical chunks, independent of short reads.
+            // Keep extra read-ahead below 0.4% of the input's memory budget.
+            let next = 2 * self.chunk.len();
+            if next <= READER_BUFFER_BYTES
+                && next as u64 <= b.storage_limit() / 256
+                && self.admitted < self.input_limit
+            {
+                b.charge_work(self.chunk.len() as u64)?;
+                b.grow_vec(&mut self.chunk, next)?;
+                self.chunk.resize(next, 0);
+            }
         }
+        // A pipe can stay open indefinitely while proofs need the space.
+        b.return_spare();
         let buffered = (self.end - self.pos) as u64;
         let remaining = self
             .input_limit
@@ -323,7 +336,8 @@ fn release(bytes: Vec<u8>, b: &mut Budget) -> Result<(), ResourceError> {
     drop(bytes);
     b.release(n as u64)
 }
-const _: () = assert!(INPUT_BYTES.is_multiple_of(READER_BUFFER_BYTES as u64));
+const _: () =
+    assert!(INITIAL_READER_BYTES <= READER_BUFFER_BYTES && READER_BUFFER_BYTES <= usize::MAX / 2);
 
 #[cfg(test)]
 mod tests {
@@ -361,6 +375,18 @@ mod tests {
     }
 
     #[test]
+    fn small_budgets_keep_the_initial_chunk() {
+        let mut b = Budget::with_limit(2 << 20);
+        let data = vec![b'a'; 2 * INITIAL_READER_BYTES];
+        let mut input = data.as_slice();
+        let mut stream = Framer::new(&mut input, &mut b).unwrap();
+        assert_eq!(stream.next(&mut b).unwrap(), Some(data.as_slice()));
+        assert_eq!(stream.chunk.len(), INITIAL_READER_BYTES);
+        stream.retire(&mut b).unwrap();
+        assert_eq!(b.snapshot().live_capacity_bytes, 0);
+    }
+
+    #[test]
     fn fragmentation_preserves_lines_and_capacity_charges() {
         struct Fragmented<'a>(&'a [u8], usize);
         impl Read for Fragmented<'_> {
@@ -369,7 +395,7 @@ mod tests {
                 self.0.read(&mut buf[..size])
             }
         }
-        let mut data = vec![b'a'; READER_BUFFER_BYTES - 1];
+        let mut data = vec![b'a'; INITIAL_READER_BYTES - 1];
         data.extend_from_slice(b"\r\nshort\n\n");
         data.extend(std::iter::repeat_n(b'b', 2 * READER_BUFFER_BYTES + 1));
         data.extend_from_slice(b"\nlast");
@@ -377,16 +403,20 @@ mod tests {
             let mut b = Budget::new();
             let mut input = Fragmented(&data, size);
             let mut stream = Framer::new(&mut input, &mut b).unwrap();
+            assert_eq!(stream.chunk.len(), INITIAL_READER_BYTES);
             let mut rows = Vec::new();
             while let Some(row) = stream.next(&mut b).unwrap() {
                 rows.push(row.to_vec());
             }
             assert_eq!(stream.admitted_bytes() as usize, data.len());
+            assert_eq!(stream.chunk.len(), READER_BUFFER_BYTES);
             stream.retire(&mut b).unwrap();
             (rows, b.snapshot())
         };
         let expected = read(READER_BUFFER_BYTES);
         assert_eq!(expected.0.len(), 5);
+        assert_eq!(expected.0[0].len(), INITIAL_READER_BYTES - 1);
+        assert_eq!(expected.0[3].len(), 2 * READER_BUFFER_BYTES + 1);
         for size in [1, 7, 511, READER_BUFFER_BYTES - 1] {
             assert_eq!(read(size), expected);
         }

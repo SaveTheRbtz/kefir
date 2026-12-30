@@ -76,7 +76,11 @@ classifies a checker by exit status. Kefir measures work performed and
 simultaneous managed capacity. Charging revision 31 reserves only new rows
 when extending a mapping. Vector replacements charge for copying and keep
 both allocations charged until the move succeeds. Large mapped graph
-columns grow with at most 2 MiB of spare capacity each.
+columns grow with at most 2 MiB of spare capacity each. Charging revision 32
+starts the reader at 64 KiB. Each full logical chunk can double the
+buffer up to 1 MiB when the new size fits within 1/256 of the input's
+memory budget. Growth charges cover copying and initialization. The
+decoder still retains at most 64 KiB of returned scratch.
 
 Compare verdicts, assumptions, input progress and diagnostics across runs.
 Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread

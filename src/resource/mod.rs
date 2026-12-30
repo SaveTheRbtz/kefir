@@ -25,6 +25,7 @@ pub(crate) mod wasm_layout;
 pub(crate) const CONTEXT_DEPTH: usize = profile::CONTEXT_DEPTH;
 pub(crate) const INPUT_BYTES: u64 = profile::INPUT_BYTES;
 pub(crate) const JSON_DEPTH: u32 = profile::JSON_DEPTH;
+pub(crate) const INITIAL_READER_BYTES: usize = 64 << 10;
 pub(crate) const READER_BUFFER_BYTES: usize = profile::READER_BUFFER_BYTES;
 pub(crate) const RECORD_BYTES: usize = profile::RECORD_BYTES;
 pub(crate) const EXPRESSION_DEPTH: u32 = profile::EXPRESSION_DEPTH;
@@ -579,9 +580,9 @@ impl Budget {
         if bytes != 0
             && let Some(pool) = &self.shared
         {
-            // Keep at most one input buffer of returned scratch per run.
+            // Keep at most one initial buffer of returned scratch per run.
             let refund = bytes + u64::from(self.spare);
-            if !self.worker && refund <= READER_BUFFER_BYTES as u64 {
+            if !self.worker && refund <= INITIAL_READER_BYTES as u64 {
                 self.spare = refund as u32;
             } else {
                 self.spare = 0;

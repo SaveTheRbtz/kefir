@@ -2,7 +2,7 @@
 //! Listed values do not imply that every governed subsystem is implemented.
 
 pub(crate) const CACHE_BYTES_PER_SESSION: u64 = 1073741824;
-pub(crate) const CHARGING_REVISION: u64 = 31;
+pub(crate) const CHARGING_REVISION: u64 = 32;
 pub(crate) const CHECKPOINT_REVISION: u64 = 2;
 pub(crate) const CONTEXT_DEPTH: usize = 98304;
 pub(crate) const COUNTER_MAX: u64 = 18446744073709551615;
@@ -15,7 +15,7 @@ pub(crate) const INPUT_BYTES: u64 = 68_719_476_736;
 pub(crate) const JSON_DEPTH: u32 = 128;
 // No user cap. Representable byte counts and structural limits still apply.
 pub(crate) const DEFAULT_MEMORY: u64 = u64::MAX;
-pub(crate) const READER_BUFFER_BYTES: usize = 65536;
+pub(crate) const READER_BUFFER_BYTES: usize = 1_048_576;
 pub(crate) const RECORD_BYTES: usize = 16777216;
 pub(crate) const REDUCTION_PATH: u32 = 4194304;
 pub(crate) const REPORT_BYTES: u64 = 1048576;
