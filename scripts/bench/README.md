@@ -311,10 +311,48 @@ sets sampled every 50 ms. Other projects reported the largest individual
 peak. The two schedules can give different times and memory use for
 multi-export projects.
 
+### Worker scheduling and graph retention
+
+Workers now pull regular files from the pending batch as they finish checking.
+Reports stay in input order. Blocking streams keep their external readers.
+The next change divided the 1 GiB allowance for parked graphs by the number
+of workers in the checker pool. Active proofs keep their existing memory limit.
+
+| Revision | Wall (s) | CPU (s) | Mean peak RAM (GiB) | Instructions (billions) |
+| --- | ---: | ---: | ---: | ---: |
+| `681e25f` baseline | 23.99 ± 1.22 | 439.28 ± 7.49 | 23.90 ± 4.11 | 1,153.77 ± 16.34 |
+| `1269229` worker pull | 20.89 ± 0.63 | 442.07 ± 9.74 | 23.35 ± 2.37 | 1,146.33 ± 22.93 |
+| `7aab257` plus divided allowance | 18.26 ± 0.49 | 382.16 ± 4.53 | 7.82 ± 0.07 | 1,268.66 ± 39.04 |
+
+Each [Zen 3 pass](evidence/arena-workers.csv) ran all 514 pinned Arena inputs
+in one fresh process with 24 logical CPUs and the build settings above.
+All reports matched (273 accepted, 225 rejected, 16 input errors).
+Six blocks used all six orders of the three fixed PGO binaries.
+The uninstrumented passes (`bare`) measured launch through output collection,
+excluding input validation and report comparison. Peak RAM here averages the
+six process high-water marks. Three separate blocks (`ins`) measured ETW
+instructions. Intervals are two-sided 95% Student intervals across blocks.
+Other processes used 0.55–1.10 CPUs on average during individual timed passes.
+
+Together the changes reduced elapsed time by 23.8% (95% interval 18.9–28.4%)
+and peak working set by 66.9% (60.3–72.4%). Recomputing discarded results
+cost 10.0% more instructions (5.5–14.6%). These comparisons use paired log
+ratios. Two Intel counter blocks (`perf`) also showed more instructions and
+less memory. Their elapsed times varied too much to infer a speedup.
+
+Two separate [scheduler traces](evidence/arena-occupancy.csv) from
+[kefir-proofiler](https://github.com/SaveTheRbtz/kefir-proofiler) show where
+capacity went unused. In each interval, running and ready threads fill up
+to 24 slots. Empty slots fell from 122.8 to 42.5 CPU-seconds across the pass.
+Time with fewer than two runnable threads fell from 4.06 to 0.32 s. The
+newer trace still averaged only 14.2, 11.6 and 9.5 busy CPUs in its first
+three seconds. Even perfect utilization at 382 CPU-seconds would take 15.9 s.
+
 ### Coverage
 
 Arena, formal-math, Navier–Stokes and both short GRH variants have four
-passes each. Other rows have one. Fermat and full GRH are pending.
+passes each in the project table. Other rows have one. The sweep stopped
+before Fermat and full GRH completed.
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation

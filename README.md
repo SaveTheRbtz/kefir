@@ -36,10 +36,12 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-The Zen 3 rerun is in progress. Each row above covers a complete project
-on the same binary. See the [previous table](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
-for pending projects. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage)
-have separate coverage notes.
+[Later Arena checks](scripts/bench/README.md#worker-scheduling-and-graph-retention)
+on `7aab257` averaged **18.26 ± 0.49 s** over six passes. The table keeps one
+binary for all projects. That sweep stopped before
+[Fermat and full GRH](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
+finished. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage) have
+separate coverage notes.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.
