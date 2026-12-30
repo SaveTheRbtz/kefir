@@ -130,8 +130,10 @@ impl Retention {
         }
 
         let level_bytes = k.levels.graph_bytes();
-        // Give up the source index before losing the verified graph.
-        let limit = crate::resource::profile::CACHE_BYTES_PER_SESSION;
+        // Each worker can park a graph. Divide the session cache allowance
+        // across the team, leaving active proofs the full storage budget.
+        let limit = crate::resource::profile::CACHE_BYTES_PER_SESSION
+            / crate::run::parallelism::team_size() as u64;
         if k.reserved.saturating_add(level_bytes) > limit
             && let Some((index, bytes)) = k.graph.dag.take_source(&mut k.reserved)
         {

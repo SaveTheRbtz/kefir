@@ -100,7 +100,7 @@ use std::sync::OnceLock;
 fn build(n: usize) -> Option<ThreadPool> {
     ThreadPoolBuilder::new()
         .num_threads(n)
-        .start_handler(|_| WORKER.set(true))
+        .start_handler(move |_| WIDTH.set(n))
         .stack_size(crate::check::environment::kernel::CHECK_STACK)
         .build()
         .ok()
@@ -112,8 +112,12 @@ pub(super) fn pool() -> Option<&'static ThreadPool> {
 }
 
 thread_local! {
-    static WORKER: Cell<bool> = const { Cell::new(false) };
+    static WIDTH: Cell<usize> = const { Cell::new(0) };
     static JOINING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn team_size() -> usize {
+    WIDTH.get().max(1)
 }
 
 pub(crate) fn helping() -> bool {
@@ -127,7 +131,7 @@ pub(crate) fn join<A: Send, B: Send>(
     a: impl FnOnce() -> A + Send,
     b: impl FnOnce(bool) -> B + Send,
 ) -> (A, B) {
-    if WORKER.get() {
+    if WIDTH.get() != 0 {
         // Rayon can run another consumer here while a stolen child finishes.
         struct Restore(bool);
         impl Drop for Restore {
@@ -142,6 +146,17 @@ pub(crate) fn join<A: Send, B: Send>(
     } else {
         (a(), b(false))
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn only_checker_workers_share_the_retention_allowance() {
+    assert_eq!(team_size(), 1);
+    let caller = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    assert_eq!(caller.install(team_size), 1);
+    let team = build(3).unwrap();
+    assert_eq!(team.broadcast(|_| team_size()), [3; 3]);
+    assert_eq!(team_size(), 1);
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
