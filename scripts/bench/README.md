@@ -295,6 +295,11 @@ Alpoge took 274 seconds and stayed out of training. The same inputs occur
 in training and timing, so changes from previous sweeps can reflect both
 the profile and the implementation. Only the final executable was timed.
 
+We merged 23 profiles. Each of the 17 short workloads ran once with
+24 workers and weight 1. The synthetic training, invalid and arithmetic
+inputs ran with one and 24 workers, with weights 10, 10 and 1 respectively.
+The build receipt records the input hashes, merged profile and executable.
+
 The [new measurements](evidence/zen3-refresh.json) use one Windows x64 binary on a
 Ryzen 9 5900X with 24 logical CPUs. We trained PGO with Rust 1.101.0 for
 MSVC (LLVM 23.1.8), `znver3`, O3, one codegen unit, fat LTO and static
@@ -675,6 +680,14 @@ before offering another task. This lets a waiting reader reclaim storage
 and gives a worker helping a nested join a chance to resume its proof.
 Workers stop at the first failure in their range. Earlier claims still
 resolve in declaration order.
+
+In all four Equational Theories passes at `8b66af3`, the last six
+one-second sampling intervals averaged one busy CPU. A separate
+eight-worker Linux trace (`KEFIR_PROOF_SPANS=1`) showed one worker
+finishing two consecutive generated `All4x4Tables` proofs after the
+other workers' last recorded checks.
+The Windows samples measure process CPU use and cannot identify which
+proofs ran during those intervals.
 
 #### Input buffer growth
 
