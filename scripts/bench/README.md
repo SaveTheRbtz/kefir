@@ -295,12 +295,11 @@ Alpoge took 274 seconds and stayed out of training. The same inputs occur
 in training and timing, so changes from previous sweeps can reflect both
 the profile and the implementation. Only the final executable was timed.
 
-We merged 23 profiles. Each of the 17 short workloads ran once with
-24 workers and weight 1. The synthetic training, invalid and arithmetic
-inputs ran with one and 24 workers, with weights 10, 10 and 1 respectively.
-The build receipt records the input hashes, merged profile and executable.
+The [training procedure](#reproducing-the-measurements) combines 17
+workload profiles and six synthetic profiles. The build receipt includes
+hashes for the inputs, merged profile and executable.
 
-The [new measurements](evidence/zen3-refresh.json) use one Windows x64 binary on a
+The [measurements](evidence/zen3.json) use one Windows x64 binary on a
 Ryzen 9 5900X with 24 logical CPUs. We trained PGO with Rust 1.101.0 for
 MSVC (LLVM 23.1.8), `znver3`, O3, one codegen unit, fat LTO and static
 mimalloc. Every check had one hour and 96 GiB (`--memory=98304`).
@@ -311,6 +310,11 @@ memory limit. For Arena, success means agreement with the reference,
 including rejections. Each row uses the same inputs throughout. Repeated
 observations show the mean and a two-sided 95% Student interval. A single
 observation has no interval.
+
+Navier–Stokes checked the same 747,561 declarations and reported the same
+assumptions in 18.80, 21.30, 15.68 and 24.06 seconds. Retired instructions
+ranged from 763 to 933 billion. This variation makes a precise timing
+comparison unreliable.
 
 ETW counts instructions by PID and process lifetime. Lost events, gaps
 and incomplete coverage invalidate a count. Peak RAM is the largest

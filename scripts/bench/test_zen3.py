@@ -33,10 +33,7 @@ class Publish(unittest.TestCase):
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
     def test_pgo_covers_the_pinned_short_workloads(self):
-        pins = zen3.inventory()
-        workloads = {name: h for group in ("arena", "formal", "ns", "short-grh", "library")
-                     for name, h in pins[group].items()}
-        self.data["builds"]["96"]["workloads"] = workloads
+        workloads = self.data["builds"]["96"]["workloads"]
         zen3.validate(self.data)
         workloads.pop("tensor")
         with self.assertRaisesRegex(RuntimeError, "PGO training workloads"):
