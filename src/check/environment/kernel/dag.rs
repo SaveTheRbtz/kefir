@@ -315,8 +315,7 @@ enum Frame {
         args: Args,
         verify: bool,
         next: u32,
-        ty: Id,
-        pending: Option<Scope>,
+        cursor: typing::Cursor,
     },
 }
 crate::resource::charged::charged! {
@@ -1126,7 +1125,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             && !self.preserve_syntax
             && let Demand::Type(expected) = demand
             && matches!(self.node(f), Node::Const(..))
-            && let Some(ty) = self.direct_signature(f, args, env, expected)?
+            && let Some(ty) = self.source_application(f, args, env, expected)?
         {
             return Ok(Term::Verified(ty));
         }

@@ -268,7 +268,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return self.eval(body, 0, li).map(Some);
         }
         let last = self.arg(args, args.len - 1);
-        self.open_arguments(row, li, args, last).map(Some)
+        self.open_arguments(row, li, Tail::Span(args), last)
+            .map(Some)
     }
 
     // The constructor must have exactly its parameters and fields.

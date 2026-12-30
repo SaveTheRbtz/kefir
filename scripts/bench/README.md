@@ -565,8 +565,8 @@ counted 1,480–3,616 consumer activations for Std and 5,631–5,684 for
 Cedar, down from over 105,000 and 130,000. See also the earlier
 [queue](evidence/proof-queue.csv) and [range](evidence/proof-ranges.csv) trials.
 
-In separate single-claim runs we counted steps inside `compile_signature`,
-including unsuccessful attempts. They accounted for 0.33% of evaluator
+In separate single-claim runs we counted steps inside the former
+`compile_signature` pass, including unsuccessful attempts. They accounted for 0.33% of evaluator
 steps on Std, 0.37% on Cedar and 0.68% on CSLib. Programs stay with their
 graph because closed operands and universe instances use its local IDs.
 
@@ -608,12 +608,18 @@ successful checks.
 
 Each graph has one [source index](../../src/check/environment/kernel/dag.rs).
 It maps an expression, its captured bindings and its universe instance
-to a value ID or the verified type of an original application. Graph calls
-[compile signatures](../../src/check/environment/kernel/dag/program.rs) on
-reuse. A source check can use an existing program to verify an operand
-recursively without retaining its value when no later domain or result uses
-it. A later value request builds the application once and keeps its verified
-type. Growth charges both tables until the old allocation is freed.
+to a value ID or the verified type of an original application. A source
+check can omit an operand's value when no later domain or result uses it.
+The operand still has to check. A later value request builds the application
+once and keeps its verified type.
+
+The [application checker](../../src/check/environment/kernel/dag/typing.rs)
+walks the same binders for source and graph arguments. On the first eligible
+graph call it builds and executes [substitutions](../../src/check/environment/kernel/dag/program.rs)
+as each binder is consumed. A program uses formal argument positions and
+can end with a continuation in the original syntax. Only a successful walk
+installs a program and its checked argument span. Source checks and
+conversion can reuse a program. Conversion never certifies an argument.
 
 Each [graph ID](../../src/check/environment/kernel/dag/heap.rs) indexes an
 immutable node and a mutable annotation in separate contiguous columns.

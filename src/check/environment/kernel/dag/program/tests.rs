@@ -1,6 +1,21 @@
+use super::super::typing::Call;
 use super::*;
 use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
 use crate::syntax::names::Component;
+
+// Report whether verification left a reusable substitution. Conversion
+// can only consume a previously installed program.
+impl Dag<'_, '_, '_, '_> {
+    fn verify_and_probe(&mut self, ty: Id, args: Args, expected: Id) -> R<Option<Id>> {
+        let result = self.apply::<true>(ty, Call::Graph(args), expected)?;
+        Ok(self.signature(ty, args.len).map(|_| result))
+    }
+    fn replay_result(&mut self, ty: Id, args: Args) -> R<Option<Id>> {
+        self.signature(ty, args.len)
+            .map(|_| self.apply::<false>(ty, Call::Graph(args), NONE))
+            .transpose()
+    }
+}
 
 // Build the minimal syntax and a fresh graph for each proof obligation.
 struct Example {
@@ -876,7 +891,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
     let n = NameId::ANONYMOUS;
     let name = case.name("applyProp");
     // The body has only two inputs and a call. It cannot allocate any
-    // closed operands before the code vector's first growth.
+    // closed operands before the code vector grows.
     let prop = case.push(Sort(LevelId::ZERO));
     let unary = case.push(Pi(n, prop, prop, Explicit));
     let ty = case.push(Pi(n, unary, unary, Explicit));
@@ -898,7 +913,9 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         d.check(call, sort).unwrap();
         assert_eq!(d.core(call).unwrap(), call);
         assert_eq!(d.info(h).whnf, NONE);
-        assert!(d.h.code.is_empty());
+        // A Pi program may already be present. Force the next append to grow.
+        d.h.code.resize(d.h.code.capacity(), 0);
+        let before = d.h.code.clone();
         let owner = (d.reserved, d.k.reserved);
         let live = d.k.b.snapshot().live_capacity_bytes;
         // Reserve the remaining managed budget without physically allocating it.
@@ -913,7 +930,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
             let result = d.delta(call);
             d.k.restore_limit(saved);
             assert_eq!(d.k.depth, 0);
-            assert!(d.h.code.is_empty());
+            assert_eq!(d.h.code, before);
             assert_eq!(d.info(h).whnf, NONE);
             assert_eq!(d.cached_delta(call), NONE);
             assert_eq!((d.reserved, d.k.reserved), owner);
@@ -1131,14 +1148,15 @@ fn signature_binder_captures_only_the_checked_prefix() {
         let f = d.fresh(ty).unwrap();
         let [p, r, q] = [(); 3].map(|_| d.fresh(sort).unwrap());
 
-        // Both calls stop inside the telescope. Use the uncompiled
-        // residual Pi to check h's exact sparse scope.
+        // A partial application must reopen the residual Pi with the same
+        // sparse scope, then check the rest of a longer application.
         let once = d.apps(f, &[p]).unwrap();
         d.infer(once).unwrap();
         let partial = d.apps(f, &[p, r, q]).unwrap();
         let residual = d.infer(partial).unwrap();
-        assert!(d.h.code.is_empty());
-        assert!(address(d.info(ty).whnf).is_none());
+        let prefix = d.signature(ty, 3).unwrap();
+        assert_eq!(prefix.arity(), 3);
+        assert_eq!(d.h.code[prefix.end() - 4], BIND_PI);
         let Node::Pi(expected, _) = d.node(residual) else {
             panic!()
         };
@@ -1156,7 +1174,7 @@ fn signature_binder_captures_only_the_checked_prefix() {
         // the checked prefix would capture C and z in place of A and C.
         let changed = d.apps(f, &[p, p, q, h, zq]).unwrap();
         let (_, args) = d.parts(changed);
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
+        assert_eq!(d.verify_and_probe(ty, args, NONE).unwrap(), Some(p));
         // Swapping A and C invalidates h. Reject before checking the new z.
         let zp = d.fresh(p).unwrap();
         let wrong = d.apps(f, &[q, r, p, h, zp]).unwrap();
@@ -1203,7 +1221,7 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         d.infer(h).unwrap();
         let call = d.apps(f, &[g, p, q, h]).unwrap();
         let (_, args) = d.parts(call);
-        assert_eq!(d.signature_plan(ty, args, qp).unwrap(), None);
+        assert_eq!(d.info(ty).whnf, NONE);
         d.check(call, qp).unwrap();
         let start = address(d.info(ty).whnf).unwrap() + 1;
         assert_eq!(d.h.code[start + 2], CALL | 2);
@@ -1254,16 +1272,16 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         let redex = d.apps(f, &[left, p, q, h]).unwrap();
         let (_, redex_args) = d.parts(redex);
         assert_eq!(
-            d.run_flat(start + 2, start + 6, Tail::Span(redex_args), raw)
+            d.run_piece(start + 2, start + 6, Tail::Span(redex_args), raw)
                 .unwrap(),
             p
         );
-        assert_eq!(d.signature_result(ty, redex_args).unwrap(), Some(q));
+        assert_eq!(d.replay_result(ty, redex_args).unwrap(), Some(q));
 
         // Even an exact match must charge for reading all edges.
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 2);
-        let stopped = d.run_flat(start + 6, start + 10, Tail::Span(args), qp);
+        let stopped = d.run_piece(start + 6, start + 10, Tail::Span(args), qp);
         d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
     });
@@ -1309,7 +1327,7 @@ fn matching_an_application_rechecks_the_prefix_and_every_nested_operand() {
         let h = d.fresh(exact).unwrap();
         d.infer(h).unwrap();
         let call = d.apps(f, &[g, p, q, p, h]).unwrap();
-        assert_eq!(d.signature_plan(ty, d.parts(call).1, exact).unwrap(), None);
+        assert_eq!(d.info(ty).whnf, NONE);
         d.check(call, exact).unwrap();
         assert!(address(d.info(ty).whnf).is_some());
 
@@ -1373,7 +1391,7 @@ fn a_matching_raw_lambda_application_does_not_replace_the_intrinsic_result() {
         let h = d.fresh(redex).unwrap();
         d.infer(h).unwrap();
         let call = d.apps(f, &[g, p, h]).unwrap();
-        assert_eq!(d.signature_plan(ty, d.parts(call).1, redex).unwrap(), None);
+        assert_eq!(d.info(ty).whnf, NONE);
         d.check(call, redex).unwrap();
         assert!(address(d.info(ty).whnf).is_some());
         assert_eq!(d.infer(call).unwrap(), p);
@@ -1428,7 +1446,7 @@ fn closed_signature_operands_distinguish_instances_of_one_constant() {
         });
         for (i, (ty, f, h)) in instances.into_iter().enumerate() {
             let good = d.apps(f, &[g, h]).unwrap();
-            assert_eq!(d.signature_plan(ty, d.parts(good).1, sort).unwrap(), None);
+            assert_eq!(d.info(ty).whnf, NONE);
             d.check(good, sort).unwrap();
             assert!(address(d.info(ty).whnf).is_some());
             let bad = d.apps(f, &[g, instances[1 - i].2]).unwrap();
@@ -1533,7 +1551,7 @@ fn signature_prefix_checks_the_exposed_dependent_tail() {
         assert_eq!(d.infer(partial).unwrap(), pq);
         let bad = d.apps(f, &[pq, y]).unwrap();
         let (_, args) = d.parts(bad);
-        assert_eq!(d.signature_result(ty, args).unwrap(), Some(q));
+        assert_eq!(d.replay_result(ty, args).unwrap(), Some(q));
         assert!(d.check(bad, q).is_err());
         assert_eq!(d.info(bad).ty(), NONE);
         for args in [[p, x], [x, y]] {
@@ -1727,11 +1745,12 @@ fn signature_open_cannot_capture_a_generated_local() {
         let arg = d.fresh(sort).unwrap();
         let call = d.apps(f, &[arg, arg]).unwrap();
         let (_, args) = d.parts(call);
-        // The second call compiles. Its result needs a local outside
-        // the argument list. Decline this plan, not the judgment.
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
-        assert_eq!(d.signature_result(ty, args).unwrap(), None);
+        // A generated free outside the checked prefix can never be
+        // smuggled through an OPEN continuation.
+        assert!(d.apply::<true>(ty, Call::Graph(args), NONE).is_err());
+        assert!(d.apply::<true>(ty, Call::Graph(args), NONE).is_err());
+        assert_eq!(d.info(ty).whnf, UNSUPPORTED);
+        assert_eq!(d.replay_result(ty, args).unwrap(), None);
     });
 }
 
@@ -1756,18 +1775,18 @@ fn signature_bitmap_covers_the_last_domain_at_full_arity() {
         a[0] = p;
         let call = d.apps(f, &a).unwrap();
         let (_, args) = d.parts(call);
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
+        assert_eq!(d.info(ty).whnf, NONE);
+        assert_eq!(d.verify_and_probe(ty, args, NONE).unwrap(), Some(p));
         let pc = address(d.info(ty).whnf).unwrap();
         assert_eq!(d.h.code[pc], u32::MAX);
-        assert_eq!(d.signature_result(ty, args).unwrap(), Some(p));
+        assert_eq!(d.replay_result(ty, args).unwrap(), Some(p));
         let partial = Args { len: 31, ..args };
-        assert_eq!(d.signature_result(ty, partial).unwrap(), None);
+        assert_eq!(d.replay_result(ty, partial).unwrap(), None);
         a[31] = p;
         let wrong = d.apps(f, &a).unwrap();
         let (_, bad) = d.parts(wrong);
         assert!(matches!(
-            d.signature_plan(ty, bad, NONE),
+            d.verify_and_probe(ty, bad, NONE),
             Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
         ));
         assert_eq!(d.info(wrong).ty(), NONE);
@@ -1789,15 +1808,20 @@ fn unary_signature_checks_its_only_argument_before_returning_it() {
         let x = d.fresh(p).unwrap();
         let call = d.apps(f, &[p]).unwrap();
         let (_, args) = d.parts(call);
-        let _ = d.signature_plan(ty, args, NONE).unwrap();
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
-        let pc = address(d.info(ty).whnf).unwrap();
-        assert_eq!(d.h.code[pc], 1);
-        assert_eq!(d.signature_result(ty, args).unwrap(), Some(p));
+        assert_eq!(d.apply::<true>(ty, Call::Graph(args), NONE).unwrap(), p);
+        assert!(d.signature(ty, 1).is_none());
+        d.infer(f).unwrap();
+        let env = d.push(0, p).unwrap();
+        assert_eq!(
+            d.source_application(f, &mut [body.slot()], env, p).unwrap(),
+            Some(p)
+        );
+        let env = d.push(0, x).unwrap();
+        assert!(d.source_application(f, &mut [body.slot()], env, p).is_err());
         let bad = d.apps(f, &[x]).unwrap();
         let (_, args) = d.parts(bad);
         assert!(matches!(
-            d.signature_plan(ty, args, NONE),
+            d.verify_and_probe(ty, args, NONE),
             Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
         ));
         assert_eq!(d.info(bad).ty(), NONE);
@@ -1905,10 +1929,7 @@ fn template_field_selection_preserves_original_constructor_premises() {
         d.infer(good_h).unwrap();
         d.infer(wrong_h).unwrap();
         let valid = d.apps(f, &[record, good_h]).unwrap();
-        assert_eq!(
-            d.signature_plan(sig, d.parts(valid).1, expected).unwrap(),
-            None
-        );
+        assert_eq!(d.info(sig).whnf, NONE);
         d.check(valid, expected).unwrap();
         assert!(address(d.info(sig).whnf).is_some());
         for args in [[record, wrong_h], [invalid, good_h]] {
@@ -2241,7 +2262,7 @@ fn open_result_preserves_binding_order_and_ignores_the_unchecked_tail() {
         let suffix = d.fresh(p).unwrap();
         let bad = d.apps(f, &[p, y, q, suffix]).unwrap();
         let (_, args) = d.parts(bad);
-        assert_eq!(d.signature_result(ty, args).unwrap(), Some(q));
+        assert_eq!(d.replay_result(ty, args).unwrap(), Some(q));
         assert!(d.check(bad, q).is_err());
         assert_eq!(d.info(bad).ty(), NONE);
         assert_eq!(d.info(suffix).ty(), NONE);
@@ -2262,6 +2283,7 @@ fn open_result_replaces_incomplete_code_and_charges_the_environment() {
     let unary = case.push(Pi(n, prop, prop, Explicit));
     let fvar = case.push(Bound(1));
     let mut result = case.push(Bound(0));
+    let last = result;
     for _ in 0..WORDS {
         result = case.push(App(fvar, result));
     }
@@ -2277,7 +2299,22 @@ fn open_result_replaces_incomplete_code_and_charges_the_environment() {
         let call = d.apps(f, &[g, p]).unwrap();
         let (_, args) = d.parts(call);
         let interpreted = d.infer(call).unwrap();
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(interpreted));
+        assert_eq!(
+            d.verify_and_probe(ty, args, NONE).unwrap(),
+            Some(interpreted)
+        );
+        let e = d.push(0, g).unwrap();
+        let env = d.push(e, p).unwrap();
+        assert_eq!(
+            d.source_application(f, &mut [fvar.slot(), last.slot()], env, interpreted)
+                .unwrap(),
+            Some(interpreted)
+        );
+        let bad = d.push(e, g).unwrap();
+        assert!(
+            d.source_application(f, &mut [fvar.slot(), last.slot()], bad, interpreted)
+                .is_err()
+        );
         let tag = d.info(ty).whnf;
         let at = address(tag).unwrap();
         // One domain word and four result words. No part of the failed
@@ -2285,11 +2322,11 @@ fn open_result_replaces_incomplete_code_and_charges_the_environment() {
         assert_eq!(d.h.code[at], 0b1_0001);
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 4);
-        let stopped = d.signature_result(ty, args);
+        let stopped = d.replay_result(ty, args);
         d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
         assert_eq!(d.info(ty).whnf, tag);
-        assert_eq!(d.signature_result(ty, args).unwrap(), Some(interpreted));
+        assert_eq!(d.replay_result(ty, args).unwrap(), Some(interpreted));
     });
 }
 
@@ -2315,19 +2352,22 @@ fn interrupted_signature_compilation_cannot_publish_a_partial_result() {
         let p = d.fresh(sort).unwrap();
         let call = d.apps(f, &[g, p]).unwrap();
         let (_, args) = d.parts(call);
-        let interpreted = d.infer(call).unwrap();
-        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+        let interpreted = d.known(call).unwrap();
+        assert_eq!(d.info(ty).whnf, NONE);
         let before = d.h.code.len();
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 8);
-        let stopped = d.signature_plan(ty, args, NONE);
+        let stopped = d.verify_and_probe(ty, args, NONE);
         d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
         assert_eq!(d.k.depth, 0);
         assert_eq!(d.h.code.len(), before);
-        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
-        assert_eq!(d.signature_result(ty, args).unwrap(), None);
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(interpreted));
+        assert_eq!(d.info(ty).whnf, NONE);
+        assert_eq!(d.replay_result(ty, args).unwrap(), None);
+        assert_eq!(
+            d.verify_and_probe(ty, args, NONE).unwrap(),
+            Some(interpreted)
+        );
     });
 }
 
@@ -2354,10 +2394,10 @@ fn open_result_must_fit_the_complete_piece_in_the_bitmap() {
             let mut actual = vec![q; arity as usize];
             actual[0] = p;
             let call = d.apps(f, &actual).unwrap();
+            let before = d.h.code.len();
             assert_eq!(d.infer(call).unwrap(), p);
             let (_, args) = d.parts(call);
-            let before = d.h.code.len();
-            let compiled = d.signature_plan(ty, args, NONE).unwrap();
+            let compiled = d.verify_and_probe(ty, args, NONE).unwrap();
             if arity == 29 {
                 assert_eq!(compiled, Some(p));
                 let at = address(d.info(ty).whnf).unwrap();
@@ -2367,7 +2407,7 @@ fn open_result_must_fit_the_complete_piece_in_the_bitmap() {
                 assert_eq!(compiled, None);
                 assert_eq!(d.info(ty).whnf, UNSUPPORTED);
                 assert_eq!(d.h.code.len(), before);
-                assert_eq!(d.signature_result(ty, args).unwrap(), None);
+                assert_eq!(d.replay_result(ty, args).unwrap(), None);
             }
             // Recover through the selected route without publishing any
             // judgment for an unchecked suffix.
@@ -2618,7 +2658,7 @@ fn short_constant_misses_keep_formals_and_recheck_arity() {
 }
 
 #[test]
-fn partial_source_calls_never_plan_the_signature() {
+fn partial_source_calls_walk_each_binder_once() {
     let mut c = Example::new();
     let prop = c.push(Sort(LevelId::ZERO));
     let var = c.push(Bound(0));
@@ -2637,25 +2677,105 @@ fn partial_source_calls_never_plan_the_signature() {
         let a = d.fresh(sort).unwrap();
         let env = d.push(0, a).unwrap();
         let mut ids = [var.slot(); MAX_ARITY];
-        assert_eq!(d.direct_signature(f, &mut ids, env, NONE).unwrap(), None);
+        assert_eq!(d.source_application(f, &mut ids, env, NONE).unwrap(), None);
         assert_eq!(d.info(f).ty(), NONE);
         let ty = d.infer(f).unwrap();
         let call = d.apps(f, &[a]).unwrap();
         d.infer(call).unwrap();
-        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+        assert_eq!(d.info(ty).whnf, NONE);
 
-        // Even after first use, probing a partial spine must not compile
-        // its domains ahead of the ordinary graph call.
-        let start = d.k.steps;
+        // A partial call can use a saved prefix and finish in the same traversal.
         for len in 1..=MAX_ARITY {
+            // Warm the residual Pi before comparing substitution work.
+            let call = d.apps(f, &[a; MAX_ARITY][..len]).unwrap();
+            let expected = d.infer(call).unwrap();
+            ids.fill(var.slot());
+            let start = d.k.steps;
+            let result = d
+                .source_application(f, &mut ids[..len], env, NONE)
+                .unwrap()
+                .unwrap();
+            let work = d.k.steps - start;
+            assert!(matches!(d.node(result), Node::Pi(..)));
+            assert_eq!(result, expected);
+            let args = d.parts(call).1;
+            let start = d.k.steps;
             assert_eq!(
-                d.direct_signature(f, &mut ids[..len], env, NONE).unwrap(),
-                None
+                d.apply::<true>(ty, Call::Graph(args), NONE).unwrap(),
+                result
             );
+            // The source call also pays for admission and one slot lookup per argument.
+            assert_eq!(work, d.k.steps - start + 2 + 2 * len as u64, "len {len}");
         }
-        assert_eq!(d.k.steps, start);
-        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+        assert_eq!(d.signature(ty, MAX_ARITY as u32).unwrap().arity(), 2);
     });
+}
+
+#[test]
+fn substitutions_use_formal_positions_and_keep_the_checked_prefix() {
+    // The formal type is (A B : Prop) -> A -> B. Match A and B while
+    // building the program, then separate them on replay. A let forces an OPEN
+    // continuation just before the third argument.
+    for opaque in [false, true] {
+        let mut case = Example::new();
+        let n = NameId::ANONYMOUS;
+        let prop = case.push(Sort(LevelId::ZERO));
+        let z = case.push(Bound(0));
+        let one = case.push(Bound(1));
+        let two = case.push(Bound(2));
+        let domain = if opaque {
+            case.push(Let(n, prop, one, z, false))
+        } else {
+            one
+        };
+        let last = case.push(Pi(n, domain, one, Explicit));
+        let mid = case.push(Pi(n, prop, last, Explicit));
+        let sig = case.push(Pi(n, prop, mid, Explicit));
+        case.run(|d| {
+            let ty = d.eval(sig, 0, 0).unwrap();
+            let sort = d.eval(prop, 0, 0).unwrap();
+            let f = d.fresh(ty).unwrap();
+            let a = d.fresh(sort).unwrap();
+            let b = d.fresh(sort).unwrap();
+            let x = d.fresh(a).unwrap();
+            let y = d.fresh(b).unwrap();
+            let first = d.apps(f, &[a, a, x]).unwrap();
+            assert_eq!(d.known(first).unwrap(), a);
+            let bad = d.apps(f, &[a, a, y]).unwrap();
+            let before = d.h.code.len();
+            assert!(d.infer(bad).is_err());
+            assert_eq!(d.info(ty).whnf, NONE);
+            assert_eq!(d.h.code.len(), before);
+            let args = d.parts(first).1;
+            assert_eq!(d.apply::<true>(ty, Call::Graph(args), NONE).unwrap(), a);
+            let s = d.signature(ty, 3).unwrap();
+            assert_eq!(s.arity(), if opaque { 2 } else { 3 });
+            assert_eq!(d.h.code[s.end()], args.start);
+            let e = d.push(0, a).unwrap();
+            let e = d.push(e, b).unwrap();
+            for (arg, ok) in [(x, true), (y, false)] {
+                let span = d.h.code[s.end()];
+                let env = d.push(e, arg).unwrap();
+                let mut ids = [two.slot(), one.slot(), z.slot()];
+                let got = d.source_application(f, &mut ids, env, b);
+                if ok {
+                    assert_eq!(got.unwrap(), Some(b));
+                    assert_eq!(ids[2], NONE);
+                } else {
+                    assert!(got.is_err());
+                }
+                assert_eq!(d.h.code[s.end()], span);
+                let call = d.apps(f, &[a, b, arg]).unwrap();
+                assert_eq!(d.known(call).unwrap(), b);
+                assert_eq!(d.info(call).ty(), NONE);
+                if ok {
+                    assert_eq!(d.infer(call).unwrap(), b);
+                } else {
+                    assert!(d.infer(call).is_err());
+                }
+            }
+        });
+    }
 }
 
 fn warm_signature(d: &mut Dag<'_, '_, '_, '_>, head: ExprId, values: &[Id]) {
@@ -2663,8 +2783,8 @@ fn warm_signature(d: &mut Dag<'_, '_, '_, '_>, head: ExprId, values: &[Id]) {
     let ty = d.infer(f).unwrap();
     let app = d.apps(f, values).unwrap();
     let args = d.parts(app).1;
-    assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
-    assert!(d.signature_plan(ty, args, NONE).unwrap().is_some());
+    assert_eq!(d.info(ty).whnf, NONE);
+    assert!(d.verify_and_probe(ty, args, NONE).unwrap().is_some());
 }
 
 #[test]
@@ -2712,7 +2832,10 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
         let ty = d.known(f).unwrap();
         assert!(address(d.info(ty).whnf).is_some());
         let mut ids = [goal.slot(), leaf.slot(), leaf.slot()];
-        assert_eq!(d.direct_signature(f, &mut ids, 0, expected).unwrap(), None);
+        assert_eq!(
+            d.source_application(f, &mut ids, 0, expected).unwrap(),
+            None
+        );
         assert_eq!(d.info(f).ty(), NONE);
 
         let saved = d.k.limit;
@@ -2826,18 +2949,18 @@ fn only_verified_arguments_with_the_same_prefix_can_skip_domain_checks() {
         let y = d.fresh(b).unwrap();
         let first = d.apps(f, &[a, b, x, y]).unwrap();
         let args = d.parts(first).1;
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
-        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(a));
+        assert_eq!(d.info(ty).whnf, NONE);
+        assert_eq!(d.verify_and_probe(ty, args, NONE).unwrap(), Some(a));
 
         // Rechecking a changed B cannot depend on whether A is equal.
         let stale = d.apps(f, &[a, a, x, y]).unwrap();
-        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        assert!(d.verify_and_probe(ty, d.parts(stale).1, NONE).is_err());
         // A failed call must not lend arguments to its own retry.
-        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        assert!(d.verify_and_probe(ty, d.parts(stale).1, NONE).is_err());
         let stale = d.apps(f, &[b, b, x, y]).unwrap();
-        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        assert!(d.verify_and_probe(ty, d.parts(stale).1, NONE).is_err());
         let stale = d.apps(f, &[a, b, x, x]).unwrap();
-        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        assert!(d.verify_and_probe(ty, d.parts(stale).1, NONE).is_err());
 
         // Conversion can read a result without checking its premises.
         // Two heads with the same Pi still require verified arguments.
@@ -3061,7 +3184,7 @@ fn canonical_closures_keep_the_inner_slot_and_the_winning_witness() {
                 .apps(g, &[sink, f, arg, arg, arg, arg, arg, arg, arg, actual])
                 .unwrap();
             if actual == a {
-                assert_eq!(d.signature_plan(sig, d.parts(call).1, NONE).unwrap(), None);
+                assert_eq!(d.info(sig).whnf, NONE);
             }
             let result = d.infer(call).unwrap();
             let at = address(d.info(sig).whnf).unwrap();
@@ -3191,7 +3314,7 @@ fn a_suspended_application_needs_the_same_verified_prefix() {
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 7);
         assert!(matches!(
-            d.applied_tail::<true>(root, args),
+            d.apply::<true>(root, Call::Graph(args), NONE),
             Err(KErr::Abort)
         ));
         d.k.restore_limit(saved);
@@ -3204,11 +3327,11 @@ fn a_suspended_application_needs_the_same_verified_prefix() {
             })
         ));
         assert_eq!(d.info(call).ty(), NONE);
-        assert_eq!(d.applied_tail::<true>(root, args).unwrap(), p);
+        assert_eq!(d.apply::<true>(root, Call::Graph(args), NONE).unwrap(), p);
         values[0] = p;
         let bad = d.apps(head, &values).unwrap();
         let args = d.parts(bad).1;
-        assert!(d.applied_tail::<true>(root, args).is_err());
+        assert!(d.apply::<true>(root, Call::Graph(args), NONE).is_err());
         // Even an exact argument span reached under a prior typing
         // assumption supplies no evidence about the omitted prefix.
         d.suspend(Frame::Apply {
@@ -3216,14 +3339,16 @@ fn a_suspended_application_needs_the_same_verified_prefix() {
             args,
             verify: false,
             next: 15,
-            ty: p,
-            pending: Some(Scope {
-                body: prop,
-                li: NONE,
-                env: 0,
-            }),
+            cursor: typing::Cursor::Pi(
+                p,
+                Scope {
+                    body: prop,
+                    li: NONE,
+                    env: 0,
+                },
+            ),
         })
         .unwrap();
-        assert!(d.applied_tail::<true>(root, args).is_err());
+        assert!(d.apply::<true>(root, Call::Graph(args), NONE).is_err());
     });
 }

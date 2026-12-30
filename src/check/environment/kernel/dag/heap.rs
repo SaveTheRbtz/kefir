@@ -69,6 +69,13 @@ pub(super) enum Tail<'a> {
 }
 
 impl<'a> Tail<'a> {
+    pub(super) fn len(self) -> u32 {
+        match self {
+            Self::Input(ids) => ids.len() as u32,
+            Self::Span(span) => span.len,
+        }
+    }
+
     #[inline]
     pub(super) fn slice(self, edges: &'a [Id]) -> &'a [Id] {
         match self {

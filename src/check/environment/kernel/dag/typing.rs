@@ -3,6 +3,7 @@
 //! term can fill `ty`. Conversion may synthesize a type under an independent
 //! typing premise, but can fill only `known`.
 
+use super::program::{CALL, Signature};
 use super::*;
 use std::sync::Mutex;
 
@@ -262,10 +263,7 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(None);
         }
         self.check_pair(pair.args, env, path, fork, None)?;
-        let ty = self.body(pair.tail, x)?;
-        let Node::Pi(right, t) = self.node(ty) else {
-            return no();
-        };
+        let (_, t) = self.advance_pi(pair.tail, x)?;
         let result = self.body(t, y)?;
         // Both premises succeeded. Record only identities from this graph.
         self.info_mut(x).remember_check(left);
@@ -613,9 +611,11 @@ impl Dag<'_, '_, '_, '_> {
             if follow {
                 self.check(x, left)?;
             }
-            let rest = self.body(pair.tail, x)?;
-            let Node::Pi(right, t) = self.node(rest) else {
-                return no();
+            let (domain, t) = self.advance_pi(pair.tail, x)?;
+            let right = if right == NONE {
+                self.eval(domain, t.env, t.li)?
+            } else {
+                right
             };
             let y = if needs_b {
                 self.eval(b.term, env, NONE)?
@@ -641,6 +641,38 @@ impl Dag<'_, '_, '_, '_> {
     }
 }
 
+// A type to expose, a literal binder whose Pi node was elided, or a
+// substitution over the already checked prefix of this application.
+#[derive(Clone, Copy)]
+pub(super) enum Cursor {
+    Type(Id),
+    Pi(Id, Scope),
+    Compiled(Signature),
+}
+
+pub(super) enum Call<'a> {
+    Graph(Args),
+    // The source spine doubles as registers. Only the checked prefix
+    // contains graph IDs, with NONE in place of omitted operands.
+    Source(&'a mut [u32], u32),
+}
+
+impl Call<'_> {
+    fn len(&self) -> u32 {
+        match self {
+            Self::Graph(args) => args.len,
+            Self::Source(ids, _) => ids.len() as u32,
+        }
+    }
+
+    fn prefix(&self, len: u32) -> Tail<'_> {
+        match self {
+            Self::Graph(args) => Tail::Span(args.take(len)),
+            Self::Source(ids, _) => Tail::Input(&ids[..len as usize]),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Codomain {
     Source(Scope),
@@ -649,7 +681,7 @@ enum Codomain {
     Inferred(Id),
 }
 
-impl Dag<'_, '_, '_, '_> {
+impl<'w> Dag<'_, '_, 'w, '_> {
     pub(super) fn declaration(
         &mut self,
         scoped: ScopedRequest<'_, '_>,
@@ -969,7 +1001,11 @@ impl Dag<'_, '_, '_, '_> {
                 self.mk(Node::Const(nat, 0))?
             }
             Node::Lit(e) => self.literal_type(e)?,
-            Node::App(f, args) => self.applied_type::<VERIFY>(f, args, expected)?,
+            Node::App(f, args) => {
+                self.k.steps_by(1 + u64::from(args.len))?;
+                let ty = self.derive::<VERIFY>(f, NONE)?;
+                self.apply::<VERIFY>(ty, Call::Graph(args), expected)?
+            }
             Node::Pi(domain, scope) => {
                 let dt = self.derive::<VERIFY>(domain, NONE)?;
                 let u = self.require_sort::<VERIFY>(dt)?;
@@ -1241,94 +1277,313 @@ impl Dag<'_, '_, '_, '_> {
         }
     }
 
-    fn applied_type<const VERIFY: bool>(&mut self, head: Id, args: Args, expected: Id) -> R<Id> {
-        self.k.steps_by(1 + u64::from(args.len))?;
-        let ty = self.derive::<VERIFY>(head, NONE)?;
-        if VERIFY {
-            let out = self.signature_plan(ty, args, expected)?;
-            cache_event!(SignatureDone, lookup(out.is_some()));
-            if let Some(result) = out {
-                return Ok(result);
-            }
-        } else {
-            let out = self.signature_result(ty, args)?;
-            cache_event!(SignatureResult, lookup(out.is_some()));
-            if let Some(result) = out {
-                return Ok(result);
-            }
+    pub(super) fn source_application(
+        &mut self,
+        f: Id,
+        ids: &mut [u32],
+        env: u32,
+        expected: Id,
+    ) -> R<Option<Id>> {
+        // Only a verified head can authorize a direct application.
+        let ty = self.info(f).ty();
+        if ty == NONE {
+            return Ok(None);
         }
-        self.applied_tail::<VERIFY>(ty, args)
+        self.k.b.observe(crate::resource::Event::Inferences, 1);
+        self.k.steps_by(2 + ids.len() as u64)?;
+        self.apply::<true>(ty, Call::Source(ids, env), expected)
+            .map(Some)
     }
 
-    // The whole call, including this suffix, was charged by applied_type.
-    pub(super) fn applied_tail<const VERIFY: bool>(&mut self, root: Id, args: Args) -> R<Id> {
-        let (mut next, mut ty, mut pending) = match self.frame() {
-            Some(&Frame::Apply {
+    // The parallel checker already exposed both binders.
+    fn advance_pi(&mut self, s: Scope, arg: Id) -> R<(ExprId, Scope)> {
+        if s.li == NONE && s.body.slot() as usize >= self.source_end {
+            return no();
+        }
+        let row = self.k.exprs.get(s.body, self.k.b)?;
+        let Some((domain, body)) = row.pi_operands(self.k.exprs, self.k.b)? else {
+            return no();
+        };
+        Ok((domain, self.pi_scope(s, arg, row, body)?))
+    }
+
+    fn pi_scope(&mut self, s: Scope, arg: Id, row: Expression<'w>, body: ExprId) -> R<Scope> {
+        let env = if row.has_loose_bvars() {
+            self.extend_for_body(s.env, arg, row)?
+        } else {
+            0
+        };
+        Ok(Scope {
+            body,
+            env,
+            li: s.li,
+        })
+    }
+
+    // A signature supplies substitutions for a prefix. The result can
+    // itself expose a function. Keep the same call and argument index.
+    pub(super) fn apply<const VERIFY: bool>(
+        &mut self,
+        root: Id,
+        mut call: Call<'_>,
+        expected: Id,
+    ) -> R<Id> {
+        use Cursor::*;
+        let len = call.len();
+        let sig = self.signature(root, len);
+        if VERIFY {
+            cache_event!(SignatureDone, lookup(sig.is_some()));
+        } else {
+            cache_event!(SignatureResult, lookup(sig.is_some()));
+        }
+        let mut next = 0;
+        let mut cursor = Type(root);
+        if let Call::Graph(args) = call
+            && let Some(&Frame::Apply {
                 root: r,
                 args: a,
                 verify,
-                next,
-                ty,
-                pending,
-            }) if (r, a, verify) == (root, args, VERIFY) => (next, ty, pending),
-            _ => (0, root, None),
-        };
-        let result = (|| {
-            let first = next;
-            for i in first..args.len {
-                next = i;
-                let (domain, range) = match pending {
-                    Some(s) => (ty, Codomain::Source(s)),
-                    None => self.function_type::<VERIFY>(ty)?,
+                next: i,
+                cursor: s,
+            }) = self.frame()
+            && (r, a, verify) == (root, args, VERIFY)
+        {
+            (next, cursor) = (i, s);
+        } else if let Some(mut s) = sig {
+            let arity = s.arity();
+            let end = s.end();
+            let mut prior = None;
+            if VERIFY {
+                cache_event!(SignatureLength, score(true, u64::from(arity)));
+                cache_event!(SignatureTail, lookup(arity != len));
+                self.k
+                    .steps_by((end - s.start()) as u64 + 2 * u64::from(arity))?;
+                // Installation always includes a fully verified graph span.
+                let span = Args {
+                    start: self.h.code[end],
+                    len: arity,
                 };
-                let arg = self.arg(args, i);
-                if VERIFY {
-                    self.check(arg, domain)?;
-                }
-                // Carry the next literal Pi through the loop without allocating
-                // its intermediate node. A synthetic Fun instead computes the
-                // intrinsic type of the body and cannot take this shortcut.
-                if i + 1 < args.len
-                    && let Codomain::Source(s) = range
-                {
-                    let row = self.k.exprs.get(s.body, self.k.b)?;
-                    if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
-                        let env = if !row.has_loose_bvars() {
-                            0
-                        } else {
-                            self.extend_for_body(s.env, arg, row)?
-                        };
-                        let domain = if VERIFY {
-                            self.eval(dom, env, s.li)?
-                        } else {
-                            NONE
-                        };
-                        ty = domain;
-                        pending = Some(Scope {
-                            body,
-                            env,
-                            li: s.li,
-                        });
-                        continue;
+                match call {
+                    Call::Source(..) => prior = Some(span),
+                    Call::Graph(args) => {
+                        next = self
+                            .slice(args)
+                            .iter()
+                            .zip(self.slice(span))
+                            .take_while(|(x, y)| x == y)
+                            .count() as u32
                     }
                 }
-                ty = self.open_codomain(range, arg)?;
-                pending = None;
+                for _ in 1..next {
+                    s.advance();
+                }
+                let mut program = Compiled(s);
+                self.binders::<true>(&mut call, &mut program, &mut next, arity, prior)?;
+                let Compiled(result) = program else {
+                    return no();
+                };
+                s = result;
+            } else {
+                // Conversion has an independent premise. Only substitute.
+                s.skip_domains();
+                self.k.steps_by((end - s.start()) as u64)?;
+                next = arity;
             }
-            debug_assert!(pending.is_none());
-            Ok(ty)
-        })();
-        if matches!(result, Err(KErr::Abort)) && next != 0 {
-            self.suspend(Frame::Apply {
-                root,
-                args,
-                verify: VERIFY,
-                next,
-                ty,
-                pending,
-            })?;
+            let hint = if arity == len { expected } else { NONE };
+            if VERIFY {
+                cache_event!(SignatureFlat, lookup(self.h.code[s.start()] >= CALL));
+                if self.h.code[s.start()] >= CALL {
+                    cache_event!(SignatureHint, lookup(hint != NONE));
+                }
+            }
+            cursor = Type(self.run_piece(s.start(), end, call.prefix(arity), hint)?);
+            if VERIFY && let Call::Graph(args) = call {
+                self.h.code[end] = args.start;
+            }
         }
-        result
+        if next < len {
+            let result = self.binders::<VERIFY>(&mut call, &mut cursor, &mut next, len, None);
+            if matches!(result, Err(KErr::Abort))
+                && next != 0
+                && let Call::Graph(args) = call
+            {
+                self.suspend(Frame::Apply {
+                    root,
+                    args,
+                    verify: VERIFY,
+                    next,
+                    cursor,
+                })?;
+            }
+            result?;
+        }
+        match cursor {
+            Type(ty) => Ok(ty),
+            _ => no(),
+        }
+    }
+
+    // Specialize once per run of binders. Verification, demand, and the
+    // order of arguments are identical for every substitution method.
+    #[inline(always)]
+    fn binders<const VERIFY: bool>(
+        &mut self,
+        call: &mut Call<'_>,
+        cursor: &mut Cursor,
+        next: &mut u32,
+        stop: u32,
+        mut prior: Option<Args>,
+    ) -> R<()> {
+        use Cursor::*;
+        let root = *cursor;
+        let mut memo = None;
+        for i in *next..stop {
+            let mut piece = None;
+            let (domain, range) = match *cursor {
+                Type(ty) => {
+                    let (d, r) = self.function_type::<VERIFY>(ty)?;
+                    (d, Some(r))
+                }
+                Pi(d, s) => (d, Some(Codomain::Source(s))),
+                Compiled(s) if i == 0 => (s.first, None),
+                Compiled(mut s) => {
+                    let pc = s.start();
+                    s.advance();
+                    *cursor = Compiled(s);
+                    cache_event!(SignatureFlat, lookup(self.h.code[pc] >= CALL));
+                    let d = if s.start() == pc + 1 {
+                        self.operand(self.h.code[pc], call.prefix(i))?
+                    } else {
+                        piece = Some((pc, s.start()));
+                        NONE
+                    };
+                    (d, None)
+                }
+            };
+            let term = match call {
+                Call::Graph(args) => Term::Value(self.arg(*args, i)),
+                Call::Source(ids, env) => {
+                    let omit = match (*cursor, range) {
+                        (Compiled(s), _) => self.h.code[s.end() + 1] & (1 << i) != 0,
+                        (_, Some(Codomain::Source(s))) => self
+                            .k
+                            .exprs
+                            .get(s.body, self.k.b)?
+                            .ignores_innermost_binder(),
+                        _ => false,
+                    };
+                    let slot = &mut ids[i as usize];
+                    let e = ExprId::from_stored_original(*slot);
+                    if omit {
+                        *slot = NONE;
+                        self.source_term(e, *env, domain)?
+                    } else {
+                        *slot = self.read::<true>(e, *env, NONE)?;
+                        Term::Value(*slot)
+                    }
+                }
+            };
+            if VERIFY
+                && !matches!((prior, term), (Some(span), Term::Value(v)) if self.arg(span, i) == v)
+            {
+                prior = None;
+                if let Some((pc, end)) = piece {
+                    self.check_piece(term, pc, end, call.prefix(i))?;
+                } else {
+                    self.check_term(term, domain)?;
+                }
+            }
+            if let Some(range) = range {
+                // Only a provably unused position can lack a value.
+                let arg = match term {
+                    Term::Value(v) => v,
+                    Term::Verified(_) => 0,
+                };
+                *cursor = match range {
+                    Codomain::Inferred(b) => Type(self.inst(b, arg)?),
+                    Codomain::Source(s) => {
+                        if s.li == NONE && s.body.slot() as usize >= self.source_end {
+                            return no();
+                        }
+                        let row = self.k.exprs.get(s.body, self.k.b)?;
+                        let pi = if i + 1 < stop {
+                            row.pi_operands(self.k.exprs, self.k.b)?
+                        } else {
+                            None
+                        };
+                        if VERIFY
+                            && i == 0
+                            && let (Type(ty), Call::Graph(_)) = (root, &*call)
+                        {
+                            memo = self.substitutions(ty, s, row, stop)?;
+                        }
+                        if *next == 0
+                            && let Some(p) = &mut memo
+                        {
+                            let args = call.prefix(i + 1);
+                            let value = self.instantiate_piece(p, row, pi.map(|(d, _)| d), args)?;
+                            match (value, pi) {
+                                (Some(d), Some((_, body))) => {
+                                    // This cursor uses the call's registers. Only checkpoint
+                                    // after reaching a self-contained type again.
+                                    *cursor = Pi(d, Scope { body, ..s });
+                                    continue;
+                                }
+                                (Some(result), None) => Type(result),
+                                (None, _) => Type(self.open_arguments(row, s.li, args, arg)?),
+                            }
+                        } else if let Some((d, body)) = pi {
+                            let t = self.pi_scope(s, arg, row, body)?;
+                            let domain = if VERIFY {
+                                self.eval(d, t.env, t.li)?
+                            } else {
+                                NONE
+                            };
+                            Pi(domain, t)
+                        } else {
+                            Type(self.open_body(s, row, arg)?)
+                        }
+                    }
+                };
+            }
+            *next = i + 1;
+        }
+        if let Some(p) = &memo
+            && let (Type(ty), Call::Graph(args)) = (root, call)
+        {
+            self.save_signature(ty, *args, p)?;
+        }
+        Ok(())
+    }
+
+    // A complex domain can consume an argument's intrinsic type as a
+    // construction hint. A lambda still needs its domain first.
+    #[inline(always)]
+    fn check_piece(&mut self, term: Term, pc: usize, end: usize, prefix: Tail<'_>) -> R<()> {
+        let flat = self.h.code[pc] >= CALL;
+        let hint = match term {
+            Term::Verified(ty) => ty,
+            Term::Value(v) if flat => {
+                let ty = self.info(v).ty();
+                if ty == NONE && !matches!(self.node(v), Node::Lam(..)) {
+                    self.infer(v)?
+                } else {
+                    ty
+                }
+            }
+            _ => NONE,
+        };
+        if flat {
+            cache_event!(SignatureHint, lookup(hint != NONE));
+        }
+        let domain = self.run_piece(pc, end, prefix, hint)?;
+        if hint == NONE {
+            self.check_term(term, domain)
+        } else if hint == domain {
+            Ok(())
+        } else {
+            self.verify_equal(hint, domain)
+        }
     }
 
     fn projected_type<const VERIFY: bool>(&mut self, sci: u32, index: u32, x: Id) -> R<Id> {
