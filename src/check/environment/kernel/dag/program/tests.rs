@@ -2616,6 +2616,56 @@ fn short_constant_misses_keep_formals_and_recheck_arity() {
 }
 
 #[test]
+fn partial_source_calls_never_plan_the_signature() {
+    let mut c = Example::new();
+    let prop = c.push(Sort(LevelId::ZERO));
+    let var = c.push(Bound(0));
+    let name = c.name("last");
+    let mut ty = prop;
+    let mut body = var;
+    for _ in 0..=MAX_ARITY {
+        ty = c.push(Pi(NameId::ANONYMOUS, prop, ty, Explicit));
+        body = c.push(Lambda(NameId::ANONYMOUS, prop, body, Explicit));
+    }
+    c.define(name, &[], ty, body);
+    let head = c.push(Constant(name, &[]));
+    c.run(|d| {
+        let f = d.eval(head, 0, NONE).unwrap();
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let a = d.fresh(sort).unwrap();
+        let env = d.push(0, a).unwrap();
+        let mut ids = [var.slot(); MAX_ARITY];
+        assert_eq!(d.direct_signature(f, &mut ids, env, NONE).unwrap(), None);
+        assert_eq!(d.info(f).ty(), NONE);
+        let ty = d.infer(f).unwrap();
+        let call = d.apps(f, &[a]).unwrap();
+        d.infer(call).unwrap();
+        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+
+        // Even after first use, probing a partial spine must not compile
+        // its domains ahead of the ordinary graph call.
+        let start = d.k.steps;
+        for len in 1..=MAX_ARITY {
+            assert_eq!(
+                d.direct_signature(f, &mut ids[..len], env, NONE).unwrap(),
+                None
+            );
+        }
+        assert_eq!(d.k.steps, start);
+        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+    });
+}
+
+fn warm_signature(d: &mut Dag<'_, '_, '_, '_>, head: ExprId, values: &[Id]) {
+    let f = d.eval(head, 0, NONE).unwrap();
+    let ty = d.infer(f).unwrap();
+    let app = d.apps(f, values).unwrap();
+    let args = d.parts(app).1;
+    assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
+    assert!(d.signature_plan(ty, args, NONE).unwrap().is_some());
+}
+
+#[test]
 fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() {
     let mut c = Example::new();
     let n = NameId::ANONYMOUS;
@@ -2637,7 +2687,8 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
     let goal = c.push(Pi(n, prop, identity, Explicit));
     let head = c.push(App(combine, goal));
     let proof = c.push(Lambda(n, x, x, Explicit));
-    let mut root = c.push(Lambda(n, prop, proof, Explicit));
+    let leaf = c.push(Lambda(n, prop, proof, Explicit));
+    let mut root = leaf;
     let mut nodes = Vec::new();
     for _ in 0..32 {
         let left = c.push(App(head, root));
@@ -2648,6 +2699,8 @@ fn shared_source_proofs_need_one_judgment_per_node_until_a_value_is_requested() 
     let bad = c.push(App(left, prop));
     c.run(|d| {
         let expected = d.eval(goal, 0, NONE).unwrap();
+        let proof = d.eval(leaf, 0, NONE).unwrap();
+        warm_signature(d, combine, &[expected, proof, proof]);
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 100);
         assert!(matches!(d.source_term(root, 0, expected), Err(KErr::Abort)));
@@ -2701,7 +2754,8 @@ fn direct_domains_capture_across_omitted_slots_and_require_the_right_context() {
         body = c.push(Lambda(n, domain, body, Explicit));
     }
     c.define(name, &[], ty, body);
-    let mut call = c.push(Constant(name, &[]));
+    let head = c.push(Constant(name, &[]));
+    let mut call = head;
     let id = c.push(Lambda(n, y, x, Explicit));
     for arg in [y, y, id, x] {
         call = c.push(App(call, arg));
@@ -2715,6 +2769,8 @@ fn direct_domains_capture_across_omitted_slots_and_require_the_right_context() {
         let proof = d.fresh(p).unwrap();
         let env = d.push(0, p).unwrap();
         let env = d.push(env, proof).unwrap();
+        let id = d.eval(id, env, NONE).unwrap();
+        warm_signature(d, head, &[p, q, id, proof]);
         let other = d.eval(expected, env, NONE).unwrap();
         assert_ne!(other, p);
         let term = d.source_term(call, env, other).unwrap();

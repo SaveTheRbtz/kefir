@@ -394,10 +394,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     // that this is a Pi before interpreting the arity bitmap.
     #[inline]
     pub(super) fn signature_result(&mut self, ty: Id, args: Args) -> R<Option<Id>> {
-        let Node::Pi(first, _) = self.node(ty) else {
-            return Ok(None);
-        };
-        let Some(sig) = self.signature(first, self.info(ty).whnf, args.len) else {
+        let Some(sig) = self.signature(ty, args.len) else {
             return Ok(None);
         };
         let arity = sig.arity();
@@ -414,41 +411,20 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
     }
 
-    fn signature(&self, first: Id, tag: u32, len: u32) -> Option<Signature> {
-        let at = address(tag)?;
+    fn signature(&self, ty: Id, len: u32) -> Option<Signature> {
+        if ty == NONE {
+            return None;
+        }
+        let at = address(self.info(ty).whnf)?;
+        let Node::Pi(first, _) = self.node(ty) else {
+            return None;
+        };
         let sig = Signature {
             first,
             start: at + 1,
             ends: self.h.code[at],
         };
         (sig.arity() <= len).then_some(sig)
-    }
-
-    fn plan(&mut self, ty: Id, len: u32, direct: bool) -> R<Option<Signature>> {
-        let Node::Pi(first, s) = self.node(ty) else {
-            return Ok(None);
-        };
-        if s.li == NONE || s.env != 0 || !(1..=u32::BITS).contains(&len) {
-            return Ok(None);
-        }
-        let prior = self.info(ty).whnf;
-        if prior == NONE && !direct {
-            self.info_mut(ty)?.whnf = SEEN_ONCE;
-            return Ok(None);
-        }
-        let tag = if matches!(prior, SEEN_ONCE | NONE) {
-            let tag = self.compile_signature(s, len)?;
-            if tag != NONE {
-                cache_event!(SignaturePlan, lookup(tag != UNSUPPORTED));
-                if self.info(ty).whnf == prior {
-                    self.info_mut(ty)?.whnf = tag;
-                }
-            }
-            tag
-        } else {
-            prior
-        };
-        Ok(self.signature(first, tag, len))
     }
 
     // Decide eligibility before touching any operand. After that point
@@ -460,9 +436,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         env: u32,
         expected: Id,
     ) -> R<Option<Id>> {
-        let ty = self.infer(f)?;
         let len = ids.len() as u32;
-        let Some(sig) = self.plan(ty, len, true)? else {
+        let Some(sig) = self.signature(self.info(f).ty(), len) else {
             return Ok(None);
         };
         if sig.arity() != len || self.h.code[sig.end() + 1] == 0 {
@@ -478,7 +453,32 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     }
 
     pub(super) fn signature_plan(&mut self, ty: Id, args: Args, expected: Id) -> R<Option<Id>> {
-        let Some(sig) = self.plan(ty, args.len, false)? else {
+        if !(1..=u32::BITS).contains(&args.len) {
+            return Ok(None);
+        }
+        // Only graph calls drive compilation, and only on reuse.
+        let prior = self.info(ty).whnf;
+        if matches!(prior, NONE | SEEN_ONCE) {
+            let Node::Pi(_, s) = self.node(ty) else {
+                return Ok(None);
+            };
+            if s.li == NONE || s.env != 0 {
+                return Ok(None);
+            }
+            if prior == NONE {
+                self.info_mut(ty)?.whnf = SEEN_ONCE;
+                return Ok(None);
+            }
+            let tag = self.compile_signature(s, args.len)?;
+            if tag == NONE {
+                return Ok(None);
+            }
+            cache_event!(SignaturePlan, lookup(tag != UNSUPPORTED));
+            if self.info(ty).whnf == SEEN_ONCE {
+                self.info_mut(ty)?.whnf = tag;
+            }
+        }
+        let Some(sig) = self.signature(ty, args.len) else {
             return Ok(None);
         };
         let arity = sig.arity();
