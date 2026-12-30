@@ -193,53 +193,16 @@ impl CallKey {
 }
 
 impl Heap {
-    fn same_captures<const COMPILED: bool>(
-        &self,
-        env: u32,
-        mut current: u32,
-        other_env: u32,
-        mut older: u32,
-        values: &[Id],
-    ) -> bool {
-        // Compare each witness using its own support. Even equal
-        // environment IDs do not imply equal projected values.
-        let mut right = other_env;
-        let mut left = env;
-
-        while current != 0 && older != 0 {
-            let x = if COMPILED {
-                values[current.trailing_zeros() as usize]
-            } else {
-                let Some(x) = self.captured_at(&mut left, current.trailing_zeros()) else {
-                    return false;
-                };
-                x
-            };
-            if self.captured_at(&mut right, older.trailing_zeros()) != Some(x) {
-                return false;
-            }
-            if COMPILED {
-                current &= current - 1;
-            } else {
-                current >>= 1 + current.trailing_zeros();
-            }
-            older >>= 1 + older.trailing_zeros();
-        }
-        current == 0 && older == 0
-    }
-
     #[inline]
     pub(super) fn captured_at(&self, env: &mut u32, skip: u32) -> Option<Id> {
+        // Links are one-based. Zero maps outside the slice, so a
+        // short chain fails the same checked load as any missing row.
+        let rows = self.envs.base();
+        let link = |id: u32| rows.get((id as usize).wrapping_sub(1));
         for _ in 0..skip {
-            if *env == 0 {
-                return None;
-            }
-            *env = self.envs[(*env - 1) as usize].0;
+            *env = link(*env)?.0;
         }
-        if *env == 0 {
-            return None;
-        }
-        let (older, x) = self.envs[(*env - 1) as usize];
+        let &(older, x) = link(*env)?;
         *env = older;
         Some(x)
     }
@@ -473,53 +436,29 @@ impl Dag<'_, '_, '_, '_> {
         let width = (u64::BITS - mask.leading_zeros()) as usize;
         debug_assert!(!COMPILED || width <= args.len as usize);
         self.k.steps_by(width as u64)?;
-        // A linked scope is immutable and can witness its own captures.
-        // A checked argument prefix may need to become a linked scope on
-        // a miss. Keep its selected values with zeroes in absent slots.
-        // Only a compact (32-bit) mask can be compiled. The binder itself uses bit zero.
-        let mut values = [0u32; (u32::BITS - 1) as usize];
-        let mut fold = 0u32;
-        let mut bits = mask;
-        if COMPILED {
-            let captures = &mut values[..width];
-            let args = self.slice(args);
-            while bits != 0 {
-                let i = bits.trailing_zeros() as usize;
-                let x = args[args.len() - 1 - i];
-                captures[i] = x;
-                fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
-                bits &= bits - 1;
-            }
-        } else if width >= 8 {
-            // At a cache line of bindings, use the same lexical display
-            // as slot(). Fill through the oldest required binding once.
+        // Both kinds of scope expose the same ordered captures. Only
+        // compiled misses need a new environment with gaps filled in.
+        if !COMPILED {
             const { assert!(u64::BITS as usize <= WINDOW) }
             if scope.env == 0 {
                 return no();
             }
-            // Getting the parent past the oldest capture also loads
-            // its value. An empty parent is valid at exactly this depth.
             self.displayed(scope.env, width as u32)?;
-            let d = &self.display;
-            while bits != 0 {
-                let i = bits.trailing_zeros() as usize;
-                let x = d.at(i).1;
-                fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
-                bits &= bits - 1;
+        }
+        let inputs = self.slice(args);
+        let value = |i: usize| {
+            if COMPILED {
+                inputs[inputs.len() - 1 - i]
+            } else {
+                self.display.at(i).1
             }
-        } else {
-            let mut env = scope.env;
-            while bits != 0 {
-                if env == 0 {
-                    return no();
-                }
-                let (parent, x) = self.h.envs[(env - 1) as usize];
-                env = parent;
-                if bits & 1 != 0 {
-                    fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
-                }
-                bits >>= 1;
-            }
+        };
+        let mut fold = 0u32;
+        let mut bits = mask;
+        while bits != 0 {
+            let x = value(bits.trailing_zeros() as usize);
+            fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+            bits &= bits - 1;
         }
 
         let kind = if lambda { 3 } else { 4 };
@@ -538,7 +477,7 @@ impl Dag<'_, '_, '_, '_> {
             if other.li != scope.li {
                 return false;
             }
-            if other.body != scope.body {
+            let mut older = if other.body != scope.body {
                 if compared.replace(true) {
                     return false;
                 }
@@ -560,52 +499,31 @@ impl Dag<'_, '_, '_, '_> {
                 // Different spellings need not capture at the same offsets.
                 // Meter both spans and use the mask checked by the caller.
                 extra.set(extra.get() + width as u64 + u64::from(32 - older.leading_zeros()));
-                return u64::from(current) == mask
-                    && self
-                        .h
-                        .same_captures::<COMPILED>(scope.env, current, other.env, older, &values);
-            }
-            if !COMPILED && scope.env == other.env {
-                return true;
-            }
-            // Charge the full span for every candidate comparison, even on a hash collision.
-            extra.set(extra.get() + width as u64);
-            let mut env = other.env;
-            if COMPILED {
-                let captures = &values[..width];
-                for (i, &expected) in captures.iter().enumerate() {
-                    if env == 0 {
-                        return false;
-                    }
-                    let (parent, x) = self.h.envs[(env - 1) as usize];
-                    if (mask >> i) & 1 != 0 && x != expected {
-                        return false;
-                    }
-                    env = parent;
+                if u64::from(current) != mask {
+                    return false;
                 }
+                u64::from(older)
             } else {
-                // The fold checked the complete source chain above.
-                // A common suffix witnesses every remaining capture.
-                let mut bits = mask;
-                let mut current = scope.env;
-                while bits != 0 {
-                    if env == 0 {
-                        return false;
-                    }
-                    let (parent, x) = self.h.envs[(env - 1) as usize];
-                    let (next, y) = self.h.envs[(current - 1) as usize];
-                    if bits & 1 != 0 && x != y {
-                        return false;
-                    }
-                    if parent == next {
-                        return true;
-                    }
-                    env = parent;
-                    current = next;
-                    bits >>= 1;
+                if !COMPILED && scope.env == other.env {
+                    return true;
                 }
+                extra.set(extra.get() + width as u64);
+                mask
+            };
+            // Compare in capture order. Equivalent bodies can have
+            // different gaps between the same outer variables.
+            let mut env = other.env;
+            let mut bits = mask;
+            while bits != 0 && older != 0 {
+                let skip = older.trailing_zeros();
+                if self.h.captured_at(&mut env, skip) != Some(value(bits.trailing_zeros() as usize))
+                {
+                    return false;
+                }
+                older = (older >> skip) >> 1;
+                bits &= bits - 1;
             }
-            true
+            bits == 0 && older == 0
         };
         let mut probe = self.h.index.probe(domain, hash, same);
         // Only one representative per hint. On collision, keep the
@@ -627,7 +545,7 @@ impl Dag<'_, '_, '_, '_> {
         };
         if COMPILED {
             self.k.steps_by(width as u64)?;
-            scope.env = self.capture_frame(&values[..width])?;
+            scope.env = self.capture_frame(args, mask)?;
         }
         self.publish(Some((domain, at, hash)), node(scope))
     }
@@ -846,9 +764,11 @@ impl Dag<'_, '_, '_, '_> {
     // As with push(), equal IDs imply equal bindings. Two independently
     // built chains may contain the same values.
     #[inline]
-    fn capture_frame(&mut self, values: &[Id]) -> R<u32> {
-        debug_assert!((1..32).contains(&values.len()));
-        let width = values.len() as u32;
+    fn capture_frame(&mut self, prefix: Args, mask: u64) -> R<u32> {
+        let width = u64::BITS - mask.leading_zeros();
+        debug_assert!((1..32).contains(&width) && width <= prefix.len);
+        let args = &self.h.edges.base()[range(prefix)];
+        let values = &args[args.len() - width as usize..];
         let table = &mut self.h.envs;
         let len = table.len();
         if len >= (NONE - width) as usize {
@@ -859,8 +779,9 @@ impl Dag<'_, '_, '_, '_> {
         let id = end as u32;
 
         let mut parent = 0;
-        for &value in values.iter().rev() {
-            table.push((parent, value));
+        for (i, &value) in values.iter().enumerate() {
+            let read = mask & (1 << (values.len() - 1 - i)) != 0;
+            table.push((parent, if read { value } else { 0 }));
             parent = table.len() as u32;
         }
         Ok(id)
@@ -940,13 +861,7 @@ impl Dag<'_, '_, '_, '_> {
             }
             return Ok(self.h.envs[(env - 1) as usize].1);
         }
-        for _ in 0..i {
-            env = self.h.envs[(env - 1) as usize].0;
-            if env == 0 {
-                return no();
-            }
-        }
-        Ok(self.h.envs[(env - 1) as usize].1)
+        self.h.captured_at(&mut env, i).ok_or(KErr::Unsupported)
     }
 
     // Caller charges the full logical distance. The last parent may
@@ -1348,9 +1263,10 @@ mod tests {
             let mut values = [z; 31];
             for width in 1..=31 {
                 values[width - 1] = if width % 2 == 0 { x } else { y };
-                let id = d.capture_frame(&values[..width]).unwrap();
+                let call = d.apps(x, &values[..width]).unwrap();
+                let id = d.capture_frame(d.parts(call).1, (1 << width) - 1).unwrap();
                 let mut at = id;
-                for (i, &expected) in values[..width].iter().enumerate() {
+                for (i, &expected) in values[..width].iter().rev().enumerate() {
                     assert_eq!(d.slot(id, i as u32).unwrap(), expected);
                     at = d.outer(at);
                 }

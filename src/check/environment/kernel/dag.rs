@@ -42,6 +42,17 @@ struct Scope {
     li: u32,
 }
 
+impl Scope {
+    #[inline]
+    fn instance(n: Expression<'_>, li: u32) -> u32 {
+        if li != NONE && !n.has_param() && !n.has_free() {
+            0
+        } else {
+            li
+        }
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq, Default)]
 struct Args {
     start: u32,
@@ -545,11 +556,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     #[inline]
     fn binder(&mut self, lambda: bool, domain: Id, body: ExprId, env: u32, li: u32) -> R<Id> {
         let n = self.k.exprs.get(body, self.k.b)?;
-        let li = if li != NONE && !n.has_param() && !n.has_free() {
-            0
-        } else {
-            li
-        };
+        let li = Scope::instance(n, li);
         let scope = Scope { body, env, li };
         match n.plain_binding_mask() {
             Some(mask) => self.captured_binder(lambda, domain, scope, mask >> 1, None),
@@ -779,24 +786,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         Ok(env)
     }
 
-    // Only the cache key drops the unused prefix. A miss still evaluates
-    // the expression at its original de Bruijn indices.
-    #[inline(never)]
-    fn range_key(&mut self, n: Expression<'w>, env: u32) -> R<u32> {
-        let Some((skip, end)) = n.wide_interval() else {
-            return Ok(env);
-        };
-        // Beyond the lexical display, even a warm lookup would have
-        // to walk the tail again. Keep the constant-time full key there.
-        if skip >= WINDOW as u32 {
-            return Ok(env);
-        }
-        if skip + 1 == end {
-            return self.slot(env, skip);
-        }
-        self.k.steps_by(u64::from(skip))?;
-        self.ancestor(env, skip)
-    }
     // Key by the values actually read when they fit in the source key.
     // Only a full environment key needs a pending slot before a miss.
     #[inline(always)]
@@ -807,67 +796,67 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         li: u32,
         mut pending: Id,
     ) -> R<Id> {
-        let li = if li != NONE && !n.has_param() && !n.has_free() {
-            0
-        } else {
-            li
-        };
+        let li = Scope::instance(n, li);
         let mut instance = li;
         let capture = if !n.has_loose_bvars() {
             env = 0;
             pending = NONE;
             0
         } else {
-            let mask = n.plain_binding_mask();
+            // A wide interval can also prove a singleton. Beyond the
+            // display keep the full scope to avoid walking an unbounded tail.
+            let (first, end, pair) = match n.plain_binding_mask() {
+                Some(m) => (
+                    m.trailing_zeros(),
+                    32 - m.leading_zeros(),
+                    m.count_ones() == 2,
+                ),
+                None => {
+                    let (first, end) = n
+                        .wide_interval()
+                        .filter(|&(i, _)| i < WINDOW as u32)
+                        .unwrap_or_default();
+                    (first, end, false)
+                }
+            };
             let offset = u32::from(pending != NONE);
             if pending != NONE {
-                let absent = mask.is_some_and(|m| m & 1 == 0);
-                cache_event!(DagAbsent, lookup(absent));
-                if absent {
+                cache_event!(DagAbsent, lookup(first != 0));
+                if first != 0 {
                     pending = 0;
                 }
             }
-            match mask {
-                Some(m) if m.is_power_of_two() || (m.count_ones() == 2 && !n.has_param()) => {
-                    let first = m.trailing_zeros();
-                    let width = 32 - m.leading_zeros();
-                    self.k.steps_by(u64::from(width))?;
-                    let mut cursor = env;
-                    let x = if offset != 0 && first == 0 {
-                        pending
-                    } else {
-                        self.h
-                            .captured_at(&mut cursor, first - offset)
-                            .ok_or(KErr::Unsupported)?
-                    };
-                    // The mask is fixed for each expression. With two captures
-                    // and no universe parameters, the instance word can hold
-                    // the other 31-bit value and the original/template bit.
-                    if width > first + 1 {
-                        let y = self
-                            .h
-                            .captured_at(&mut cursor, width - first - 2)
-                            .ok_or(KErr::Unsupported)?;
-                        instance = if SRC { TYPED_BIT | y } else { y };
-                    }
-                    x
+            if end == first + 1 || (pair && !n.has_param()) {
+                self.k.steps_by(u64::from(end))?;
+                let mut cursor = env;
+                let x = if first < offset {
+                    pending
+                } else {
+                    self.h
+                        .captured_at(&mut cursor, first - offset)
+                        .ok_or(KErr::Unsupported)?
+                };
+                // The expression fixes the layout. A parameter-free pair
+                // leaves the instance word for the second ID and origin.
+                if pair {
+                    let y = self
+                        .h
+                        .captured_at(&mut cursor, end - first - 2)
+                        .ok_or(KErr::Unsupported)?;
+                    instance = if SRC { TYPED_BIT | y } else { y };
                 }
-                Some(m) if m & 1 == 0 => {
-                    let skip = m.trailing_zeros();
-                    self.k.steps_by(u64::from(skip))?;
-                    self.ancestor(env, skip - offset)?
+                x
+            } else if first != 0 {
+                // Only the key drops unused slots. A miss evaluates the
+                // body at its original de Bruijn indices.
+                self.k.steps_by(u64::from(first))?;
+                self.ancestor(env, first - offset)?
+            } else {
+                if pending != NONE {
+                    env = self.push(env, pending)?;
+                    pending = NONE;
                 }
-                _ => {
-                    if pending != NONE {
-                        env = self.push(env, pending)?;
-                        pending = NONE;
-                    }
-                    if mask.is_none() {
-                        self.range_key(n, env)?
-                    } else {
-                        env
-                    }
-                }
+                env
             }
         };
         let key = (n.id(), capture, instance);

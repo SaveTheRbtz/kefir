@@ -1967,6 +1967,16 @@ fn wide_capture_keys_ignore_only_the_unused_prefix() {
                 let before = d.k.steps;
                 assert_eq!(d.eval(body, second, li).unwrap(), expected);
                 assert_eq!(d.k.steps - before, if body == one { 33 } else { 32 });
+                // A pending argument is part of the skipped prefix. A warm
+                // read must not materialize it or shift the outer captures.
+                let scope = Scope {
+                    body,
+                    env: d.outer(first),
+                    li,
+                };
+                let rows = d.h.envs.len();
+                assert_eq!(d.body(scope, sort).unwrap(), expected);
+                assert_eq!(d.h.envs.len(), rows);
                 assert_ne!(d.eval(body, third, li).unwrap(), expected);
                 assert_eq!(d.eval(body, fourth, li).unwrap() == expected, body == one);
             }
