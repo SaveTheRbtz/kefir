@@ -78,6 +78,13 @@ struct Signature {
 }
 
 impl Signature {
+    #[inline(always)]
+    fn next_domain(&mut self) -> usize {
+        let end = self.start + self.ends.trailing_zeros() as usize + 1;
+        self.ends &= self.ends - 1;
+        end
+    }
+
     fn arity(self) -> u32 {
         self.ends.count_ones()
     }
@@ -141,52 +148,56 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     }
 
     #[inline(always)]
-    fn run_signature(&mut self, sig: Signature, mut call: Call<'_>, expected: Id) -> R<Id> {
+    fn run_signature(&mut self, mut sig: Signature, mut call: Call<'_>, expected: Id) -> R<Id> {
         let arity = sig.arity();
         cache_event!(SignatureLength, score(true, u64::from(arity)));
         let last_span = sig.end();
         self.k
             .steps_by((last_span - sig.start) as u64 + 2 * u64::from(arity))?;
-        let mut previous = self.h.code[last_span];
+        // Graph spans can compare the entire prefix before interpreting
+        // any domains. Source operands become comparable one at a time.
+        let prior = Args {
+            start: self.h.code[last_span],
+            len: arity,
+        };
+        let mut matching = prior.start != NONE;
+        let mut checked = 0;
+        if matching && let Call::Graph(args) = call {
+            checked = self
+                .slice(args)
+                .iter()
+                .zip(self.slice(prior))
+                .take_while(|(x, y)| x == y)
+                .count() as u32;
+        }
         let check_only = self.h.code[last_span + 1];
+        // The first domain is already instantiated and has no code.
         let mut pc = sig.start;
-        let mut ends = sig.ends;
-        for i in 0..arity {
-            let end = if i == 0 {
-                pc // First domain is already instantiated.
-            } else {
-                let end = sig.start + ends.trailing_zeros() as usize + 1;
-                ends &= ends - 1;
-                end
-            };
+        for _ in 1..checked {
+            pc = sig.next_domain();
+        }
+        for i in checked..arity {
+            let end = if i == 0 { pc } else { sig.next_domain() };
             let term = match &mut call {
                 Call::Graph(args) => Term::Value(self.arg(*args, i)),
                 Call::Source(ids, env) => {
                     let slot = &mut ids[i as usize];
                     let e = ExprId::from_stored_original(*slot);
-                    if check_only & (1 << i) != 0 {
+                    let term = if check_only & (1 << i) != 0 {
                         *slot = NONE;
                         self.source_term(e, *env, if i == 0 { sig.first } else { NONE })?
                     } else {
                         *slot = self.read::<true>(e, *env, NONE)?;
                         Term::Value(*slot)
+                    };
+                    if matching && matches!(term, Term::Value(v) if v == self.arg(prior, i)) {
+                        pc = end;
+                        continue;
                     }
+                    matching = false;
+                    term
                 }
             };
-            // Only an exact prefix has the same verified domains.
-            if previous != NONE {
-                let prior = Args {
-                    start: previous,
-                    len: arity,
-                };
-                if let Term::Value(v) = term
-                    && v == self.arg(prior, i)
-                {
-                    pc = end;
-                    continue;
-                }
-                previous = NONE;
-            }
             if i == 0 {
                 self.check_term(term, sig.first)?;
             } else {
@@ -411,6 +422,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
     }
 
+    #[inline(always)]
     fn signature(&self, ty: Id, len: u32) -> Option<Signature> {
         if ty == NONE {
             return None;
@@ -429,6 +441,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
 
     // Decide eligibility before touching any operand. After that point
     // a failure belongs to this judgment and must propagate.
+    #[inline(never)]
     pub(super) fn direct_signature(
         &mut self,
         f: Id,
@@ -482,17 +495,18 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return Ok(None);
         };
         let arity = sig.arity();
-        cache_event!(SignatureTail, lookup(arity < args.len));
-        if arity == args.len {
-            return self
-                .run_signature(sig, Call::Graph(args), expected)
-                .map(Some);
+        // An opaque result may expose more Pi binders. The expectation
+        // concerns the final result, never an intermediate prefix.
+        let exact = arity == args.len;
+        cache_event!(SignatureTail, lookup(!exact));
+        let hint = if exact { expected } else { NONE };
+        let value = self.run_signature(sig, Call::Graph(args.take(arity)), hint)?;
+        if exact {
+            Ok(Some(value))
+        } else {
+            self.applied_tail::<true>(value, args.after(arity))
+                .map(Some)
         }
-        // An opaque result may expose further Pi binders. Only the
-        // checked prefix is in scope for the intermediate result.
-        let value = self.run_signature(sig, Call::Graph(args.take(arity)), NONE)?;
-        self.applied_tail::<true>(value, args.after(arity))
-            .map(Some)
     }
 
     #[inline(never)]
