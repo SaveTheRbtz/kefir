@@ -283,6 +283,13 @@ This checks a stream with all declared axioms allowed. The collector checks for 
 
 ## Zen 3 comparison
 
+The new single-process sweep at `95797f2` matched all 514 Arena outcomes
+in each of four passes (25.2 ± 1.7 s). Navier–Stokes checked the same
+747,561 declarations and reported the same assumptions in all four passes
+(24.2 ± 9.9 s). The individual times were 18.80, 29.90, 29.30 and 18.95 s.
+Retired instructions ranged from 849 to 1,142 billion. The wide interval
+makes a precise timing comparison unreliable.
+
 The [measurements](evidence/zen3.json) use one Windows x64 binary on a
 Ryzen 9 5900X with 24 logical CPUs. We trained PGO with Rust 1.101.0 for
 MSVC (LLVM 23.1.8), `znver3`, O3, one codegen unit, fat LTO and static
