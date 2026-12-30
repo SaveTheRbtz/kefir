@@ -9,6 +9,22 @@ declarations exported by [lean4export](https://github.com/leanprover/lean4export
 (formats 3.1.0 and 3.2.0). It checks every type and proof and re-derives
 inductive types and their recursors from the declarations.
 
+## Zen 3 refresh
+
+Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `8b66af3`
+
+| Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Arena | 514/514 | **15.5 ± 0.7** | 1,020.7 ± 5.7 | 7.00 |
+
+Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
+[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
+
+The [new measurements](scripts/bench/evidence/zen3-refresh.json) use a
+fresh PGO build trained on Arena, the twelve project workloads, formal-math,
+Navier–Stokes and both short GRH variants. Each row above covers four
+timed passes. The earlier sweep remains below while checks finish.
+
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
@@ -35,15 +51,6 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `95797f2`
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
-
-[Later Arena checks](scripts/bench/README.md#input-buffer-growth)
-on `21e832e` averaged **15.12 ± 0.19 s** over twelve passes on the shared
-24-thread Zen 3 host. Two separate passes matched all 514 expected
-reports with an 8 GiB limit per input. The table keeps one binary for all projects.
-That sweep stopped before
-[Fermat and full GRH](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
-finished. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage) have
-separate coverage notes.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.

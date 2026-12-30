@@ -211,6 +211,9 @@ def verify_training(root, info):
     for key, expected in TRAINING.items():
         path = root / (key.removesuffix("_sha256") + ".ndjson")
         require(info[key].lower() == arena.digest(path) == expected, f"Unexpected training input: {path}")
+    if "workloads" in info:
+        require(info["profile_sha256"].lower() == arena.digest(root / "raw/merged.profdata"),
+                "Merged PGO profile differs from build receipt")
 
 
 def image(spec, root):
@@ -251,7 +254,7 @@ def inventory():
     prepared = read(HERE / "published.json")
     pins.update({name: r["sha256"] for name, r in prepared.items()})
     jobs = math_cases.names(HERE / "jobs.csv")
-    result = {"arena": {"arena514": None}, "math": {n: pins.get(n) for n in jobs},
+    result = {"arena": {"arena514": arena.digest(arena.PINNED_RESULTS)}, "math": {n: pins.get(n) for n in jobs},
               "formal": {r["case"]: pins[r["case"]] for r in records("formal-math.csv")}}
     result["library"] = {r["case"]: r["sha256"] for r in records("projects.csv")}
     for name, digest in NATIVE.items():
@@ -348,7 +351,7 @@ def prepare(exports, group, name, pin):
 
 
 def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
-    blocks = 4 if not timeline and group in ("arena", "ns", "formal", "short-grh") else 1
+    blocks = 4 if not timeline and group in ("arena", "ns", "formal", "short-grh", "library") else 1
     for block in range(blocks):
         path = timeline / "run.json" if timeline else output / f"{name}-{block}.json"
         stamp = dict(task=name, group=group, block=block, budget=BUDGET_GIB, revision=spec["revision"],

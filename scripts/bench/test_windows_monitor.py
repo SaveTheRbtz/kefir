@@ -140,6 +140,18 @@ class ProcessTrace(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid.ndjson"):
                     collect.verify_training(root, matching)
 
+    def test_check_workload_profile_against_build(self):
+        with TemporaryDirectory() as tmp, patch.object(collect, "TRAINING", {}):
+            root = Path(tmp)
+            profile = root / "raw/merged.profdata"
+            profile.parent.mkdir()
+            profile.write_bytes(b"training")
+            info = dict(workloads={}, profile_sha256=collect.arena.digest(profile))
+            collect.verify_training(root, info)
+            profile.write_bytes(b"different training")
+            with self.assertRaisesRegex(RuntimeError, "Merged PGO profile"):
+                collect.verify_training(root, info)
+
     def test_checker_error_keeps_diagnostic_and_trace_without_publishing(self):
         with (TemporaryDirectory() as folder, patch("builtins.print"),
               patch.object(collect, "room", return_value=104 << 30),

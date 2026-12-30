@@ -95,6 +95,10 @@ def validate(data):
     require(len(profiles) == 1 and profiles <= set(arena.ZEN3_PROFILES.values()), "Mixed or unknown profiles")
     _, refs = arena.workload(read(arena.PINNED_RESULTS), arena_514=True)
     expected = inventory()
+    if "workloads" in image:
+        trained = {**expected["arena"], **expected["library"], **expected["formal"],
+                   **expected["ns"], **expected["short-grh"]}
+        require(image["workloads"] == trained, "Unexpected PGO training workloads")
     projects = {r["case"]: f"[{r['project']}](https://github.com/{r['repository']}/tree/{r['revision']})"
                 for r in records("projects.csv")}
     groups = defaultdict(lambda: defaultdict(dict))

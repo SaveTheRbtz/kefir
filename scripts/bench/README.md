@@ -287,14 +287,15 @@ This checks a stream with all declared axioms allowed. The collector checks for 
 
 ## Zen 3 comparison
 
-The single-process sweep at `95797f2` matched all 514 Arena outcomes
-in each of four passes (25.2 ± 1.7 s). Navier–Stokes checked the same
-747,561 declarations and reported the same assumptions in all four passes
-(24.2 ± 9.9 s). The individual times were 18.80, 29.90, 29.30 and 18.95 s.
-Retired instructions ranged from 849 to 1,142 billion. The wide interval
-makes a precise timing comparison unreliable.
+The sweep uses `8b66af3`. We retrained PGO on all 514 Arena inputs,
+the twelve projects below, formal-math, Navier–Stokes and both short GRH
+variants. This includes every workload that took at most 30 seconds in
+the [previous table](https://github.com/SaveTheRbtz/kefir/blob/8b66af3/README.md#zen-3-benchmarks).
+Alpoge took 274 seconds and stayed out of training. The same inputs occur
+in training and timing, so changes from previous sweeps can reflect both
+the profile and the implementation. Only the final executable was timed.
 
-The [measurements](evidence/zen3.json) use one Windows x64 binary on a
+The [new measurements](evidence/zen3-refresh.json) use one Windows x64 binary on a
 Ryzen 9 5900X with 24 logical CPUs. We trained PGO with Rust 1.101.0 for
 MSVC (LLVM 23.1.8), `znver3`, O3, one codegen unit, fat LTO and static
 mimalloc. Every check had one hour and 96 GiB (`--memory=98304`).
@@ -309,7 +310,7 @@ observation has no interval.
 ETW counts instructions by PID and process lifetime. Lost events, gaps
 and incomplete coverage invalidate a count. Peak RAM is the largest
 process working set high-water mark across passes. The
-[previous table](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
+[earlier multi-process table](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
 used separate processes for each export. Its Arena peaks summed working
 sets sampled every 50 ms. Other projects reported the largest individual
 peak. The two schedules can give different times and memory use for
@@ -354,20 +355,49 @@ three seconds. Even perfect utilization at 382 CPU-seconds would take 15.9 s.
 
 ### Coverage
 
-Arena, formal-math, Navier–Stokes and both short GRH variants have four
-passes each in the project table. Other rows have one. The sweep stopped
-before Fermat and full GRH completed.
+The [project pins](windows/projects.csv) fix the repository revisions and
+uncompressed export hashes. Each export includes its transitive dependencies.
+The counts in the table refer to exports. For Arena they count reports
+matching the reference, including 225 rejections and 16 input errors.
+The checker allows declared axioms, including `sorryAx` where present.
 
-[Project pins](windows/projects.csv) identify the full library exports.
-Lean4Lean has three import groups with conflicting declarations. Foundation
-has a library and two executables that each define `main`. ThinMatMul covers
-`lean`, `lean-real` and `section-three`. PFR includes the solution and a
-separate challenge statement. Physlib includes
-`Physlib`, `PhyslibAlpha` and `QuantumInfo`. For Equational Theories we
-removed the UTF-8 byte order mark from `Generated/Z3GenNonImp.lean`
-in the build copy so Lean could parse it. Times for these groups
-include the dependencies of each export. The checker allows declared axioms,
-including `sorryAx` where present. Alpoge comprises 56
+| Project | Measured scope | What it exercises |
+| --- | --- | --- |
+| Lean US Law | Six federal-law roots listed below | Streaming, names and declaration throughput |
+| TensorLean | One FlashAttention backward kernel | Generated safety, termination, functional and numerical certificates |
+| FloatLib | 27 roots including examples | Floating-point arithmetic reduction |
+| Formalized Formal Logic | `Foundation`, `Zoo.Arithmetic`, `Zoo.ProvabilityLogic` | Binders, substitution and inductives |
+| Physlib | `Physlib`, `PhyslibAlpha`, `QuantumInfo` | Large mathematical dependencies |
+| Equational Theories | Five roots including generated laws | Repeated structures and memoization |
+| Lean4Lean | Three compatible import groups | Kernel metatheory and dependent types |
+| ThinMatMul | `ThinMatmul`, `ProofAudit`, `SectionThree` | Algorithmic proofs and separate dependencies |
+| FormalChem | `FormalChem` | Scientific formalization |
+| LeanBio | 13 roots across LeanBio, Delphi, DarwinLaws and ThompsonLaws | Scientific assumptions |
+| PFR | `PFR` and `PFRPalomar.Solution`, plus `PFRPalomar.Challenge` separately | Independent statement and solution checking |
+| DeepMind Formal Papers | Two PaperLib roots listed below | Declared axioms and cross-library imports |
+
+Three rows measure selected parts of a repository.
+
+- Lean US Law covers `UsLaw.Kernel.Fault`, `UsLaw.Kernel.Norm`,
+  `UsLaw.Const.Text`, `UsLaw.Usc.T1`, `UsLaw.Stat.C119` and `UsLaw.Pres`.
+- TensorLean uses `FA2.flash_bwd_convert_dq_kernel.sm90_0a3cf1ea0b.Goal`
+  from its [pinned proofs submodule](https://github.com/TensorLean/TensorLean.proof/tree/948dc9e985b96bd908e6a716c627393b2a728504).
+- DeepMind Formal Papers combines `PaperLib.KnotTheory.PDCode.TaitGraph.Invariance`
+  with `PaperLib.Topology.Category.InverseLimit`. The former declares a
+  megatheorem and the latter imports TauCeti and Mathlib.
+
+We also checked these three exports with one worker on Linux and an 18 GiB
+limit per input. Lean US Law reported 157,851 declarations and four assumed
+axioms. TensorLean reported 418,310 and seven, including `Lean.trustCompiler`.
+PaperLib reported 530,476 and five, including the private axiom for
+`cwrPair_eq_of_reidemeisterEquiv`. All three listed `sorryAx`. These are
+declarations in the exports. A listing alone does not establish that a
+particular proof uses the axiom.
+
+Separate exports avoid conflicting declarations in Lean4Lean and duplicate
+`main` definitions in Foundation. For Equational Theories we removed the
+UTF-8 byte order mark from `Generated/Z3GenNonImp.lean` in the build copy
+so Lean could parse it. Alpoge comprises 56
 [published solution exports](windows/mit-solutions.csv), including SharpMordell.
 
 The [OpenAI/math catalog](windows/jobs.csv) at
@@ -883,12 +913,17 @@ Prepare the three training files with
 The generator verifies the pinned arithmetic export before writing it.
 Build with `-Cprofile-generate -Cllvm-args=--instrprof-atomic-counter-update-all`.
 Run all three inputs with one worker and with all processors, excluding native-marked
-axioms. Flush the instrumented MSVC training driver with
-`__llvm_profile_write_file` before process exit. Merge the six profiles
-using the matching `llvm-profdata` with weight 10 for each generated input
-and 1 for arithmetic. Record `arithmetic_sha256` alongside the two generated
-input hashes in the receipt. Rebuild the regular checker with
-`-Cprofile-use`. Keep the resulting
+axioms. For the Zen 3 sweep also run one process per training workload
+listed [above](#zen-3-comparison) with all 24 logical CPUs. Use the same
+options and input order as the measured passes. Flush the instrumented
+MSVC driver with `__llvm_profile_write_file` before process exit.
+
+Merge the six synthetic and 17 workload profiles with the matching
+`llvm-profdata`. Give each generated valid and invalid profile weight 10
+and all others weight 1. Record the three synthetic input hashes, the
+`workloads` map of export hashes (Arena uses its reference file hash)
+and the SHA-256 of `raw/merged.profdata` in the build receipt. Rebuild
+the regular checker with `-Cprofile-use`. Keep the resulting
 `bin/hostworkers-<key>-rust<version>-msvc-znver3-o3-fat-pgo.exe` and its
 same-stem JSON build receipt together. Set the receipt's `allocator`
 to `mimalloc 3.3.2 (static)` after checking the linked binary. The

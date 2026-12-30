@@ -32,6 +32,19 @@ class Publish(unittest.TestCase):
                          {"arena": 1, "math": 474, "formal": 10, "ns": 1, "grh": 1,
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
+    def test_pgo_covers_the_pinned_short_workloads(self):
+        pins = zen3.inventory()
+        workloads = {name: h for group in ("arena", "formal", "ns", "short-grh", "library")
+                     for name, h in pins[group].items()}
+        self.data["builds"]["96"]["workloads"] = workloads
+        zen3.validate(self.data)
+        workloads.pop("tensor")
+        with self.assertRaisesRegex(RuntimeError, "PGO training workloads"):
+            zen3.validate(self.data)
+        workloads["tensor"] = "0"*64
+        with self.assertRaisesRegex(RuntimeError, "PGO training workloads"):
+            zen3.validate(self.data)
+
     def test_cannot_drop_a_project_root(self):
         for name in ("lean4lean-2", "formal-eth", "02-SharpMordellConjectureProved"):
             data = deepcopy(self.data)
