@@ -262,7 +262,7 @@
     "tests/prop_fields.ndjson": "5f16d2f1f7c71d6858c66276c6dbe86cc57aa208df5639d68e5302c2929da4db",
     "tests/quotient_major.ndjson": "091507cd4feeeadf04559d6c07891ebfe85c9e568c38bf87da6059fb43bce007",
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
-    "tests/recursor_fields.rs": "05a4439acc4f0975078be68d5ea5c2342578ae33b7b824d5bea1e9d065ec88c1",
+    "tests/recursor_fields.rs": "a1d4379a8b86e0e787bce7bb00b00567ae8f17c7a28fcd9fe899a67233b603b4",
     "tests/recursor_universes.ndjson": "961a796b1b6a7a5faff51e0d108acfcae808a4868212e255d379d6e09eb0dd9c",
     "tests/renovation.rs": "1662c4bad82438c3dad3c5e490f4d6f88930762e620db2b68cbcde72961515c2",
     "tests/reporting.rs": "e85bea759910f44d1162d8c5278614442902d5669feeb2f6469041a11638d846",

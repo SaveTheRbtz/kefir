@@ -416,6 +416,7 @@ fn unfolding_cases_preserves_the_first_comparable_head() {
 #[test]
 fn matching_projected_fields_can_share_their_computation() {
     use std::fmt::Write as _;
+    use std::io::{Seek, Write as _};
 
     // Hide Parcel.make under a regular definition. Both projections stay
     // stuck in whnf_core, and different indices rule out field congruence.
@@ -444,10 +445,19 @@ fn matching_projected_fields_can_share_their_computation() {
         writeln!(prefix, r#"{{"ie":{ie},"app":{{"fn":147,"arg":{arg}}}}}"#).unwrap();
         arg = ie;
     }
+    // Compare work on one graph. Different worker placements can change
+    // the cost of the common prefix by more than the saving under test.
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("projected-{}", std::process::id()));
     let check = |y: &str, expected| {
         let input = format!("{prefix}{}", CAST.replace('Y', y));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        file.write_all(input.as_bytes()).unwrap();
+        file.rewind().unwrap();
         let mut report = Vec::new();
-        let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
+        let result = Run::new(false).check_file_parallel(&mut file, &mut report, 1);
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(result, expected);
         let doc: Value = serde_json::from_slice(&report).unwrap();
         doc["accounting"]["work_charged"]
