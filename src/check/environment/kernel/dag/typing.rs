@@ -1599,9 +1599,10 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         assert_ne!(d.eval(e, 0, NONE).unwrap(), p);
     }
     let original = d.eval(bad_lam, 0, NONE).unwrap();
-    assert_eq!(d.eval(bad_lam, 0, 0).unwrap(), original);
-    let through_template = d.eval(under_lambda, 0, 0).unwrap();
-    assert!(matches!(d.node(through_template), Node::Let(..)));
+    // Only the template can drop the invalid let inside the lambda.
+    assert_eq!(d.eval(under_lambda, 0, 0).unwrap(), p);
+    let body = d.inst(original, p).unwrap();
+    assert!(matches!(d.node(body), Node::Let(..)));
     let bad = d.eval(under_lambda, 0, NONE).unwrap();
     for _ in 0..2 {
         assert!(matches!(

@@ -122,14 +122,15 @@ impl Retention {
         }
 
         let level_bytes = k.levels.graph_bytes();
-        // Count each live allocation once. Future growth must be admitted
-        // against the budget when it happens, even in a restored graph.
+        // Give up the source index before losing the verified graph.
+        let limit = crate::resource::profile::CACHE_BYTES_PER_SESSION;
+        if k.reserved.saturating_add(level_bytes) > limit {
+            dag::release_source_index(k)?;
+        }
         let footprint = k.reserved.saturating_add(level_bytes);
         // Keep room for another working set of this size. A graph that
         // cannot grow alongside its replacement should be retired now.
-        if footprint > crate::resource::profile::CACHE_BYTES_PER_SESSION
-            || !k.b.has_storage_headroom(footprint)
-        {
+        if footprint > limit || !k.b.has_storage_headroom(footprint) {
             cache_event!(Graph, capacity_rejection());
             return Ok(());
         }

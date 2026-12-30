@@ -2036,7 +2036,7 @@ fn signature_identity_preserves_the_universe_arguments_on_the_constant() {
 }
 
 #[test]
-fn a_source_hit_needs_no_more_storage() {
+fn the_source_index_can_be_rebuilt_without_losing_checked_types() {
     let mut case = Example::new();
     let prop = case.push(Sort(LevelId::ZERO));
     case.run(|d| {
@@ -2046,6 +2046,17 @@ fn a_source_hit_needs_no_more_storage() {
         assert_eq!(d.eval(prop, 0, 0).unwrap(), sort);
         assert_eq!(d.h.source.len(), 1);
         assert_eq!(d.reserved, reserved);
+
+        let ty = d.infer(sort).unwrap();
+        assert!(d.finish(Ok(()), 0).unwrap());
+        let live = d.k.b.snapshot().live_capacity_bytes;
+        release_source_index(d.k).unwrap();
+        assert!(d.k.b.snapshot().live_capacity_bytes < live);
+        d.restore_graph().unwrap();
+        assert!(d.h.source.is_empty());
+        assert_eq!(d.eval(prop, 0, NONE).unwrap(), sort);
+        assert_eq!(d.info(sort).ty(), ty);
+        assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
     });
 }
 

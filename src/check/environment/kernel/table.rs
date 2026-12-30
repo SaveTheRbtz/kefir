@@ -38,8 +38,16 @@ pub(super) fn room<T: crate::resource::charged::Charged>(
     Ok(())
 }
 
+/// Include control bytes and a group of slack.
+pub(super) fn map_bytes<T: crate::resource::charged::Charged>(capacity: usize) -> usize {
+    if capacity == 0 {
+        return 0;
+    }
+    capacity.next_power_of_two() * (crate::resource::charged::bytes::<T>() + 1) + 16
+}
+
 /// Only a full table can allocate. Reserve the replacement while the old
-/// buckets are still live, including control bytes and a group of slack.
+/// buckets are still live.
 pub(super) fn map_put<K: std::hash::Hash + Eq, V>(
     b: &mut Budget,
     reserved: &mut u64,
@@ -56,16 +64,14 @@ where
             *old = v;
             return Ok(());
         }
-        let bytes =
-            |buckets: usize| buckets * (crate::resource::charged::bytes::<(K, V)>() + 1) + 16;
         let next = logical(n + 1);
-        charge_bytes(b, reserved, bytes(2 * next))?;
+        charge_bytes(b, reserved, map_bytes::<(K, V)>(2 * next))?;
         m.try_reserve(next - n).map_err(|_| alloc_failed())?;
         if m.capacity().next_power_of_two() != 2 * next {
             return Err(ResourceError::Invariant.into());
         }
         if n != 0 {
-            let old = bytes(n.next_power_of_two()) as u64;
+            let old = map_bytes::<(K, V)>(n) as u64;
             b.release(old)?;
             *reserved -= old;
         }

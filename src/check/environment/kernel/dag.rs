@@ -171,6 +171,18 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
+
+// Source keys point into the graph. No graph row points back into the index.
+pub(super) fn release_source_index(k: &mut Kernel<'_, '_, '_>) -> R<()> {
+    let graph = &mut k.graph.dag;
+    let capacity = std::mem::take(&mut graph.h.source).capacity();
+    let bytes = map_bytes::<((ExprId, u32, u32), Id)>(capacity) as u64;
+    graph.reserved -= bytes;
+    k.reserved -= bytes;
+    k.b.release(bytes)?;
+    Ok(())
+}
+
 crate::resource::charged::charged! {
     Vec<Id> => 24,
 }
@@ -847,15 +859,17 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             li
         };
         let key = (e, capture, li);
-        // An identity template may read unreduced syntax. Never use a
-        // template for an original or change a checked local's type.
-        let hit = self.h.source.get(&key).or_else(|| {
-            if li == 0 && self.k.checked_context.is_none() {
-                self.h.source.get(&(e, capture, NONE))
-            } else {
-                None
-            }
-        });
+        // Reusing an original lambda makes every template application
+        // rebuild its unreduced body. Keep the two closure modes distinct.
+        // A template must never satisfy an original occurrence.
+        let mut hit = self.h.source.get(&key);
+        if hit.is_none() && li == 0 && self.k.checked_context.is_none() {
+            hit = self
+                .h
+                .source
+                .get(&(e, capture, NONE))
+                .filter(|&&id| !matches!(self.node(id), Node::Lam(..)));
+        }
         cache_event!(DagSources, lookup(hit.is_some()));
         if let Some(&id) = hit {
             return Ok(id);
