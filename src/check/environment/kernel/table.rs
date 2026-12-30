@@ -25,15 +25,11 @@ pub(super) fn room<T: crate::resource::charged::Charged>(
     v: &mut Vec<T>,
     extra: usize,
 ) -> R<()> {
-    if extra > v.capacity() - v.len() {
+    let old = v.capacity();
+    if extra > old - v.len() {
         let next = logical(v.len() + extra);
-        charge_bytes(
-            b,
-            reserved,
-            (next - v.capacity()) * crate::resource::charged::bytes::<T>(),
-        )?;
-        v.try_reserve_exact(next - v.len())
-            .map_err(|_| alloc_failed())?;
+        b.grow_vec_to(v, next)?;
+        *reserved += (next - old) as u64 * T::BYTES as u64;
     }
     Ok(())
 }

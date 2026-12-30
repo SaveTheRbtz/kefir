@@ -77,6 +77,7 @@ class Publish(unittest.TestCase):
     def test_reject_mismatched_release_or_measurement(self):
         for field, value in (("budget", 16), ("input", "0"*64), ("proof_threads", 8),
                              ("revision", "0"*40), ("binary", "wrong"), ("trace_lost", 10),
+                             ("resource_profile", zen3.arena.ZEN3_PROFILES[28]),
                              ("jobs", 2), ("logical_cpus", 8), ("gaps", 1), ("seconds", float("nan"))):
             data = deepcopy(self.data)
             row = next(r for r in data["runs"] if r["group"] == "ns")

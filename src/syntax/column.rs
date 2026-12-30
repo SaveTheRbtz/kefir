@@ -1,13 +1,18 @@
 //! One writer, one stable address range. The owner and a sealed view
 //! have independent bounds. A borrowed worker prefix owns no capacity.
 use crate::resource::{Budget, ResourceError, charged::Charged};
-use ResourceError::{Allocation, Invariant};
+use ResourceError::Invariant;
 use std::{
     marker::PhantomData,
     ops::{Index, IndexMut, Range, RangeFrom},
     ptr::NonNull,
     sync::Arc,
 };
+
+pub(crate) const MAPPED: bool = cfg!(any(
+    target_os = "linux",
+    all(windows, target_pointer_width = "64")
+));
 
 struct Space {
     #[cfg(any(target_os = "linux", windows))]
@@ -49,7 +54,7 @@ impl Space {
             .ok()
             .and_then(|r| r.checked_mul(size_of::<T>()))
             .filter(|&n| n <= isize::MAX as usize)
-            .ok_or(Allocation)?;
+            .ok_or(ResourceError::Allocation)?;
         #[cfg(target_os = "linux")]
         // SAFETY: anonymous, fresh OS-selected range. No physical commitment on reservation.
         let ptr =
@@ -59,9 +64,9 @@ impl Space {
         let ptr = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE, PAGE_READWRITE) }
             .cast::<u8>();
         if ptr as isize == -1 {
-            return Err(Allocation);
+            return Err(ResourceError::Allocation);
         }
-        let base = NonNull::new(ptr).ok_or(Allocation)?;
+        let base = NonNull::new(ptr).ok_or(ResourceError::Allocation)?;
         #[cfg(all(
             feature = "cache-stats",
             target_os = "linux",
@@ -89,7 +94,7 @@ impl Space {
             }
             .is_null()
             {
-                return Err(Allocation);
+                return Err(ResourceError::Allocation);
             }
         }
         Ok(())
@@ -158,10 +163,7 @@ impl<T> Default for Column<'_, T> {
 impl<T> Column<'_, T> {
     const OWNER_BYTES: u64 = size_of::<Owner<T>>() as u64;
     const GROW_OVERHEAD: u64 = Self::OWNER_BYTES
-        + if cfg!(any(
-            target_os = "linux",
-            all(windows, target_pointer_width = "64")
-        )) {
+        + if MAPPED {
             // Space plus the Arc's two reference counts.
             size_of::<Space>() as u64 + 16
         } else {
@@ -376,52 +378,6 @@ impl<T> Column<'_, T> {
         view.len = self.len;
         Some(())
     }
-    fn extend_to(&mut self, n: usize, _limit: u64) -> Result<(), ResourceError> {
-        if std::mem::needs_drop::<T>() {
-            return Err(Invariant);
-        }
-        if self.owner.is_none() {
-            if self.len != 0 {
-                return Err(Invariant);
-            }
-            #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
-            {
-                self.owner = Some(Box::new(Owner {
-                    storage: Storage::Heap(Vec::new()),
-                    cap: 0,
-                    cut: 0,
-                }));
-            }
-            #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
-            {
-                let space = Space::reserve::<T>(_limit)?;
-                self.ptr = space.base.cast();
-                self.owner = Some(Box::new(Owner {
-                    storage: Storage::Mapped(Arc::new(space)),
-                    cap: 0,
-                    cut: 0,
-                }));
-            }
-        }
-        let o = self.owner.as_mut().unwrap();
-        if o.cap == 0 && self.len != 0 {
-            return Err(Invariant);
-        }
-        match &mut o.storage {
-            Storage::Repair(_) => return Err(Invariant),
-            Storage::Mapped(space) => space.allow::<T>(o.cap, n)?,
-            Storage::Heap(v) => {
-                // SAFETY: pushes initialize exactly len elements. Publish that
-                // length to the unique heap owner before a possible reallocation.
-                unsafe { v.set_len(self.len) };
-                v.try_reserve_exact(n.saturating_sub(v.len()))
-                    .map_err(|_| Allocation)?;
-                self.ptr = NonNull::new(v.as_mut_ptr()).unwrap();
-            }
-        }
-        o.cap = n;
-        Ok(())
-    }
     #[inline]
     pub(crate) fn grow(&mut self, b: &mut Budget, n: usize) -> Result<(), ResourceError>
     where
@@ -434,14 +390,16 @@ impl<T> Column<'_, T> {
             o.cap = v.capacity();
             return Ok(());
         }
-        self.grow_with(b, n, |b, mut cap, extend| {
-            b.grow_logical::<T>(&mut cap, n, extend)
-        })
+        if n <= self.capacity() {
+            return Ok(());
+        }
+        self.grow_to(b, Budget::next_capacity(self.capacity(), n)?)
     }
 
-    /// Private graph columns have no published pointers. Grow in a Vec
-    /// through the first 64 KiB (one Windows reservation granule). Larger
-    /// columns move once into stable storage and then grow in place.
+    /// Published columns start in stable storage. Only a private graph
+    /// can start on the heap and move once after the first 64 KiB.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn grow_exact(&mut self, b: &mut Budget, n: usize) -> Result<u64, ResourceError>
     where
         T: Charged + Copy,
@@ -450,94 +408,102 @@ impl<T> Column<'_, T> {
             return Ok(0);
         }
         let before = self.allocation();
-        let bytes = (n as u64)
-            .checked_mul(T::BYTES as u64)
-            .ok_or(ResourceError::Counter)?;
-        if cfg!(any(
-            target_os = "linux",
-            all(windows, target_pointer_width = "64")
-        )) && bytes > 64 * 1024
-        {
-            if matches!(
-                self.owner.as_deref(),
-                Some(Owner {
-                    storage: Storage::Heap(_),
-                    ..
-                })
-            ) {
-                let mut mapped = Self::default();
-                let cost = mapped.grow_exact(b, n)?;
-                mapped.extend_from_slice(self.base());
-                *self = mapped;
-                b.release(before)?;
-                return Ok(cost - before);
-            }
-            self.grow_with(b, n, |b, old, extend| {
-                let delta = bytes - old as u64 * T::BYTES as u64;
-                b.reserve(delta)?;
-                if let Err(e) = extend(n) {
-                    b.release(delta)?;
-                    return Err(e);
-                }
-                Ok(())
-            })?;
+        if !MAPPED || n.saturating_mul(T::BYTES) <= 64 << 10 {
+            self.grow_heap(b, n)?;
+        } else if matches!(
+            self.owner.as_deref().map(|o| &o.storage),
+            Some(Storage::Heap(_))
+        ) {
+            let mut mapped = Self::default();
+            b.charge_work(self.len as u64 * T::BYTES as u64)?;
+            mapped.grow_to(b, n)?;
+            mapped.extend_from_slice(self.base());
+            *self = mapped;
+            b.release(before)?;
         } else {
-            let first = self.owner.is_none();
-            let charge = bytes + if first { Self::OWNER_BYTES } else { 0 };
-            b.reserve(charge)?;
-            self.owner.get_or_insert_with(|| {
-                Box::new(Owner {
-                    storage: Storage::Heap(Vec::new()),
-                    cap: 0,
-                    cut: 0,
-                })
-            });
-            if let Err(e) = self.extend_to(n, b.storage_limit()) {
-                if first {
-                    self.owner = None;
-                }
-                b.release(charge)?;
-                return Err(e);
-            }
-            b.release(before.saturating_sub(Self::OWNER_BYTES))?;
+            self.grow_to(b, n)?;
         }
         Ok(self.allocation() - before)
     }
 
-    /// An owning column can choose its charged growth law, while allocation,
-    /// rollback and the publication boundary stay here.
-    #[inline]
-    pub(super) fn grow_with(
-        &mut self,
-        b: &mut Budget,
-        n: usize,
-        grow: impl FnOnce(
-            &mut Budget,
-            usize,
-            &mut dyn FnMut(usize) -> Result<(), ResourceError>,
-        ) -> Result<(), ResourceError>,
-    ) -> Result<(), ResourceError> {
-        let cap = self.capacity();
-        if n <= cap {
+    pub(super) fn grow_to(&mut self, b: &mut Budget, n: usize) -> Result<(), ResourceError>
+    where
+        T: Charged,
+    {
+        if let Some(Owner {
+            storage: Storage::Mapped(space),
+            cap,
+            ..
+        }) = self.owner.as_deref_mut()
+        {
+            let old = *cap;
+            b.grow_storage::<T>(n - old, 0, || space.allow::<T>(old, n))?;
+            *cap = n;
             return Ok(());
         }
-        let first = self.owner.is_none();
-        if first {
-            if self.len != 0 {
+        #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
+        return self.grow_heap(b, n);
+
+        #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
+        {
+            if self.owner.is_some() || self.len != 0 || std::mem::needs_drop::<T>() {
                 return Err(Invariant);
             }
+            let limit = b.storage_limit();
             b.reserve(Self::GROW_OVERHEAD)?;
+            let result = b.grow_storage::<T>(n, 0, || {
+                let space = Space::reserve::<T>(limit)?;
+                space.allow::<T>(0, n)?;
+                self.ptr = space.base.cast();
+                self.owner = Some(Box::new(Owner {
+                    storage: Storage::Mapped(Arc::new(space)),
+                    cap: n,
+                    cut: 0,
+                }));
+                Ok(())
+            });
+            if result.is_err() {
+                b.release(Self::GROW_OVERHEAD)?;
+            }
+            result
         }
-        let limit = b.storage_limit();
-        let result = grow(b, cap, &mut |amount| self.extend_to(amount, limit));
-        if first && result.is_err() {
-            // extend_to may already have reserved an address range before
-            // failing to commit the first page. Release that owner as well.
-            self.owner = None;
-            self.ptr = NonNull::dangling();
-            b.release(Self::GROW_OVERHEAD)?;
+    }
+
+    fn grow_heap(&mut self, b: &mut Budget, n: usize) -> Result<(), ResourceError>
+    where
+        T: Charged,
+    {
+        let first = self.owner.is_none();
+        if first {
+            if self.len != 0 || std::mem::needs_drop::<T>() {
+                return Err(Invariant);
+            }
+            b.reserve(Self::OWNER_BYTES)?;
         }
-        result
+        let owner = self.owner.get_or_insert_with(|| {
+            Box::new(Owner {
+                storage: Storage::Heap(Vec::new()),
+                cap: 0,
+                cut: 0,
+            })
+        });
+        let Storage::Heap(v) = &mut owner.storage else {
+            return Err(Invariant);
+        };
+        // SAFETY: pushes initialize exactly len rows. Publish that length
+        // to the unique vector before a possible reallocation.
+        unsafe { v.set_len(self.len) };
+        let result = b.grow_vec_to(v, n);
+        self.ptr = NonNull::new(v.as_mut_ptr()).unwrap();
+        if let Err(e) = result {
+            if first {
+                self.owner = None;
+                b.release(Self::OWNER_BYTES)?;
+            }
+            return Err(e);
+        }
+        owner.cap = n;
+        Ok(())
     }
     #[inline]
     pub(crate) fn push(&mut self, x: T) {
@@ -684,8 +650,16 @@ mod tests {
         let fill = b.remaining_storage();
         b.reserve(fill).unwrap();
         assert_eq!(rows.grow(&mut b, 1001), Err(ResourceError::Storage));
-        b.release(fill).unwrap();
         assert_eq!(rows.allocation(), live);
+        // Doubling needs one extra capacity for a mapping, two for a replacement.
+        b.release(if MAPPED { 4000 } else { 8000 }).unwrap();
+        let work = b.snapshot().work_charged;
+        rows.grow(&mut b, 1001).unwrap();
+        assert_eq!(
+            b.snapshot().work_charged - work,
+            if MAPPED { 1 } else { 4001 }
+        );
+        assert_eq!(rows.allocation(), live + 4000);
         assert_eq!(rows[0], 7);
     }
 

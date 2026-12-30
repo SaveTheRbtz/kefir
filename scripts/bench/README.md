@@ -72,14 +72,12 @@ python3 -B scripts/bench/variation.py --run target/instructions.json --clocks
 ### Accounting
 
 The [Arena runner](https://github.com/leanprover/lean-kernel-arena/blob/master/lka.py)
-classifies a checker by exit status. Matching the exact cost of each
-execution was a Kefir requirement. Since revision 27, Kefir measures work
-performed and simultaneous managed capacity. Revision 28 includes the
-runtime memory limit in the profile. Revision 29 charges each Euclidean
-remainder at its current operand widths and meters wide products and powers
-as they execute. Revision 30 keeps computed natural numbers in the graph
-that uses them. It charges their storage until graph retirement and no
-longer evicts and recomputes intermediate digits.
+classifies a checker by exit status. Kefir measures work performed and
+simultaneous managed capacity. Charging revision 31 reserves only new rows
+when extending a mapping. Vector replacements charge for copying and keep
+both allocations charged until the move succeeds. Large mapped graph
+columns grow with at most 2 MiB of spare capacity each.
+
 Compare verdicts, assumptions, input progress and diagnostics across runs.
 Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread
 placement, cache reuse and overlapping allocations can change both. Near a

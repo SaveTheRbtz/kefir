@@ -629,56 +629,59 @@ impl Budget {
         values: &mut Vec<T>,
         required: usize,
     ) -> Result<(), ResourceError> {
-        let mut capacity = values.capacity();
-        self.grow_logical::<T>(&mut capacity, required, |next| {
+        if required <= values.capacity() {
+            return Ok(());
+        }
+        self.grow_vec_to(values, Self::next_capacity(values.capacity(), required)?)
+    }
+
+    pub(crate) fn next_capacity(old: usize, required: usize) -> Result<usize, ResourceError> {
+        Ok(old
+            .checked_mul(2)
+            .ok_or(ResourceError::Counter)?
+            .max(required)
+            .max(8))
+    }
+
+    pub(crate) fn grow_vec_to<T: charged::Charged>(
+        &mut self,
+        values: &mut Vec<T>,
+        next: usize,
+    ) -> Result<(), ResourceError> {
+        self.grow_storage::<T>(next, values.capacity(), || {
             values
                 .try_reserve_exact(next - values.len())
                 .map_err(|_| ResourceError::Allocation)
         })?;
         // Do not expose allocator slack without a matching reservation.
-        if values.capacity() != capacity {
+        if values.capacity() != next {
             return Err(ResourceError::Invariant);
         }
         Ok(())
     }
 
-    /// Charge growth of a logical vector of `T` whose charged capacity is
-    /// `*capacity`, exactly as `grow_vec` would for a `Vec<T>` of that capacity:
-    /// the same doubling, copy charge, reserve, release and allocation event.
-    /// `allocate` provides the new capacity physically (or nothing, for storage
-    /// that is already reserved); on its failure the new bytes are released and
-    /// the old capacity kept. Use this where physical layout differs
-    /// from the streaming vector whose charges it follows.
-    pub(crate) fn grow_logical<T: charged::Charged>(
+    /// Reserve the rows being allocated. Only a replacement can copy old
+    /// rows and must keep both allocations charged until the move succeeds.
+    pub(crate) fn grow_storage<T: charged::Charged>(
         &mut self,
-        capacity: &mut usize,
-        required: usize,
-        allocate: impl FnOnce(usize) -> Result<(), ResourceError>,
+        rows: usize,
+        replaced: usize,
+        allocate: impl FnOnce() -> Result<(), ResourceError>,
     ) -> Result<(), ResourceError> {
-        if required <= *capacity {
-            return Ok(());
-        }
-        let old = *capacity;
-        let next = old
-            .checked_mul(2)
-            .ok_or(ResourceError::Counter)?
-            .max(required)
-            .max(8);
-        let item = charged::bytes::<T>() as u64;
-        let new_bytes = (next as u64)
-            .checked_mul(item)
-            .ok_or(ResourceError::Counter)?;
-        let old_bytes = (old as u64)
-            .checked_mul(item)
-            .ok_or(ResourceError::Counter)?;
+        let bytes = |n: usize| {
+            (n as u64)
+                .checked_mul(T::BYTES as u64)
+                .ok_or(ResourceError::Counter)
+        };
+        let new_bytes = bytes(rows)?;
+        let old_bytes = bytes(replaced)?;
         self.charge_work(old_bytes.checked_add(1).ok_or(ResourceError::Counter)?)?;
         self.reserve(new_bytes)?;
-        if let Err(error) = allocate(next) {
+        if let Err(error) = allocate() {
             self.release(new_bytes)?;
             return Err(error);
         }
         self.observe(Event::Allocations, 1);
-        *capacity = next;
         self.release(old_bytes)
     }
 }

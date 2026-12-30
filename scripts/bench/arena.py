@@ -49,14 +49,17 @@ STANDARD_PROFILES = {
     28: "sha256:96b00fd7d5cd5083e05220c0431e955a5e5d894d74c9c36e653fbb365434ab00",
     29: "sha256:5470b41508177846c9a426df0cf78952e0763938e033906d3bb02f4f681328c5",
     30: "sha256:0fdc21e6449fba13c9b038e32b8c51ef2f5b19b12f8ce2f0c7f9ff31ef2e29c9",
+    31: "sha256:9d4fe3dbd87898e506fe0fc426426d742f8bdba80d011e8217f139291f7a1344",
 }
-INTEL_PROFILE = STANDARD_PROFILES[30]
+CURRENT_REVISION = max(STANDARD_PROFILES)
+INTEL_PROFILE = STANDARD_PROFILES[CURRENT_REVISION]
 ZEN3_PROFILES = {
     28: "sha256:52a7771f624d78bde8771b6bb772c24cacd853307582080a238e3b29055c034a",
     29: "sha256:304a2f575679b1185ba803677471b286259b8f33c8d1853267eb0faee9872e2e",
     30: "sha256:3d5abe18d8180ff64f333e118296a2ab24a212cef67cedaf78af47518a0995f0",
+    31: "sha256:c558b0207becff1af51c9f56acc76a49b5ef6c176490fad55cff99a50f707fe6",
 }
-ZEN3_PROFILE = ZEN3_PROFILES[30]
+ZEN3_PROFILE = ZEN3_PROFILES[CURRENT_REVISION]
 VARIABLE_COSTS = ("work_charged", "peak_live_capacity_bytes")
 LOCAL_PROFILES_514 = tuple(p for n, p in STANDARD_PROFILES.items() if n >= 21) + tuple(ZEN3_PROFILES.values())
 
@@ -474,11 +477,11 @@ def measure(args, cases, refs, events, binary_hash, arena):
     for row in measurements:
         counts.update(row["counts"])
     profiles = {row["resource_profile"] for row in results}
-    # Earlier arithmetic controls also used 48 GiB. Never mix revisions
+    # Intel runs have used 48 GiB since revision 28. Never mix revisions
     # within a run, even when comparing two different accounting models.
     if profiles != {INTEL_PROFILE} and not (
             args.allow_accounting_changes and len(profiles) == 1
-            and profiles <= {STANDARD_PROFILES[28], STANDARD_PROFILES[29]}):
+            and profiles <= {p for n, p in STANDARD_PROFILES.items() if n >= 28}):
         raise ValueError(f"expected the Intel {INTEL_MEMORY} resource profile on every export")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
                    resource_profile=profiles.pop(),

@@ -51,7 +51,8 @@ def collect(folder):
         require(path.stem == f"{r['task']}-{r['block']}", path)
         if r.get("status") != "timeout":
             reports = r.pop("native_reports", None) or {r["task"]: r["report"]}
-            require(all(v["resource_profile"] == r["resource_profile"] for v in reports.values()), path)
+            require(r["resource_profile"] == arena.ZEN3_PROFILE
+                    and all(v["resource_profile"] == arena.ZEN3_PROFILE for v in reports.values()), path)
             require(Counter(v["outcome"] for v in reports.values()) == r["outcomes"], path)
             if r["group"] == "arena":
                 require(reports.keys() == refs.keys() and r["bytes"] == sum(c["size"] for c in cases), path)
@@ -89,6 +90,9 @@ def validate(data):
         require(re.fullmatch("[0-9a-fA-F]{64}", image[key]), key)
     revisions = {r["revision"] for r in data["runs"]}
     require(len(revisions) == 1 and re.fullmatch("[0-9a-f]{40}", next(iter(revisions))), "Mixed revisions")
+    # Published campaigns keep their original profile across accounting revisions.
+    profiles = {r["resource_profile"] for r in data["runs"] if "status" not in r}
+    require(len(profiles) == 1 and profiles <= set(arena.ZEN3_PROFILES.values()), "Mixed or unknown profiles")
     _, refs = arena.workload(read(arena.PINNED_RESULTS), arena_514=True)
     expected = inventory()
     projects = {r["case"]: f"[{r['project']}](https://github.com/{r['repository']}/tree/{r['revision']})"
@@ -134,7 +138,7 @@ def validate(data):
         require((single or (r["file_scheduling"] == "shared" and "members" not in r))
                 and r["proof_threads"] is None and r["options"] == flags
                 and r["logical_cpus"] == 24 and r["jobs"] == min(count, r["logical_cpus"])
-                and r["resource_profile"] == arena.ZEN3_PROFILE and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
+                and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
         if "judgment_sha256" in r:
             require(re.fullmatch("[a-f0-9]{64}", r["judgment_sha256"]), name)
         require(isfinite(r["seconds"]) and r["seconds"] > 0 and 0 < r["median"] <= r["sampled_peak"] <= r["peak"]

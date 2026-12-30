@@ -102,9 +102,10 @@ pub(in crate::syntax::expressions) fn grow(
         Some(tail) => (tail.as_mut(), required.saturating_sub(nodes.rows.len())),
         None => (&mut nodes.rows, required),
     };
-    rows.grow_with(budget, n, |b, old, extend| {
-        super::grow_capacity(b, old, n, extend).map(|_| ())
-    })
+    if n <= rows.capacity() {
+        return Ok(());
+    }
+    rows.grow_to(budget, super::next_capacity(rows.capacity(), n)?)
 }
 
 #[cfg(all(test, target_pointer_width = "64"))]
@@ -168,7 +169,11 @@ mod tests {
         let mut old = Nodes::default();
         writer.freeze_into(&mut old).unwrap();
         assert_eq!(original, old.rows.as_ptr());
+        budget.reserve(budget.remaining_storage() - 8 * 16).unwrap();
+        let work = budget.snapshot().work_charged;
         grow(&mut budget, &mut writer, 9).unwrap();
+        assert_eq!(budget.remaining_storage(), 0);
+        assert_eq!(budget.snapshot().work_charged - work, 1);
         writer.push(row(2));
         let mut new = Nodes::default();
         writer.freeze_into(&mut new).unwrap();

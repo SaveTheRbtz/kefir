@@ -37,7 +37,9 @@ fn ensure<T: crate::resource::charged::Charged + Copy>(
         if end > isize::MAX as usize / bytes::<T>() {
             return no();
         }
-        let block = (16 << 20) / bytes::<T>();
+        // Reallocating vectors need larger steps to bound copying.
+        let mib = if crate::syntax::column::MAPPED { 2 } else { 16 };
+        let block = (mib << 20) / bytes::<T>();
         let next = logical(end).min(store.capacity() + block).max(end);
         *reserved += store.grow_exact(b, next)?;
     }

@@ -5,7 +5,6 @@
 //! preserving a single base pointer and direct indexing. Other targets
 //! (including wasm32) index a directory of chunks. All use the same
 //! logical capacity.
-use super::StoredExpression;
 use crate::resource::{Budget, ResourceError};
 
 pub(super) const CHUNK: usize = 1 << 20;
@@ -18,41 +17,14 @@ pub(super) use native::{Nodes, grow, has_room};
 #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
 pub(super) use chunked::{Nodes, grow, has_room};
 
-/// Charge the possible copy up to and including the move into the first
-/// chunk. Thereafter only the additional chunks need space and work.
-/// A failed allocation leaves the previous capacity and its charge intact.
-fn grow_capacity(
-    budget: &mut Budget,
-    old: usize,
-    required: usize,
-    allocate: impl FnOnce(usize) -> Result<(), ResourceError>,
-) -> Result<usize, ResourceError> {
-    if required <= old {
-        return Ok(old);
-    }
-    let next = if required < CHUNK {
-        (old * 2).clamp(8, CHUNK).max(required)
+fn next_capacity(old: usize, required: usize) -> Result<usize, ResourceError> {
+    if required < CHUNK {
+        Ok(Budget::next_capacity(old, required)?.min(CHUNK))
     } else {
         required
             .checked_next_multiple_of(CHUNK)
-            .ok_or(ResourceError::Counter)?
-    };
-    let row = crate::resource::charged::bytes::<StoredExpression>() as u64;
-    let copy = if old < CHUNK { old as u64 * row } else { 0 };
-    let added = next - old;
-    let bytes = (added as u64)
-        .checked_mul(row)
-        .and_then(|n| n.checked_add(copy))
-        .ok_or(ResourceError::Counter)?;
-    budget.charge_work(copy + added.div_ceil(CHUNK) as u64)?;
-    budget.reserve(bytes)?;
-    if let Err(error) = allocate(next) {
-        budget.release(bytes)?;
-        return Err(error);
+            .ok_or(ResourceError::Counter)
     }
-    budget.observe(crate::resource::Event::Allocations, 1);
-    budget.release(copy)?;
-    Ok(next)
 }
 
 #[cfg(any(
@@ -61,7 +33,8 @@ fn grow_capacity(
 ))]
 #[cfg_attr(test, allow(dead_code))]
 mod chunked {
-    use super::{Budget, CHUNK, ResourceError, StoredExpression};
+    use super::super::StoredExpression;
+    use super::{Budget, CHUNK, ResourceError};
 
     const SHIFT: u32 = CHUNK.trailing_zeros();
     const MASK: usize = CHUNK - 1;
@@ -126,28 +99,43 @@ mod chunked {
         required: usize,
     ) -> Result<(), ResourceError> {
         let old_chunks = nodes.chunks.len();
-        nodes.logical = super::grow_capacity(budget, nodes.logical, required, |next| {
-            if let Err(error) = allocate(nodes, next) {
-                nodes.chunks.truncate(old_chunks);
-                return Err(error);
-            }
-            Ok(())
+        nodes.logical = grow_capacity(budget, nodes.logical, required, |next| {
+            allocate(nodes, next).inspect_err(|_| nodes.chunks.truncate(old_chunks))
         })?;
         Ok(())
     }
 
-    /// Allocate whole chunks until `required` nodes fit; nothing is charged here.
-    fn allocate(nodes: &mut Nodes, required: usize) -> Result<(), ResourceError> {
-        while nodes.chunks.len() < required.div_ceil(CHUNK) {
-            let mut chunk = Vec::new();
+    pub(super) fn grow_capacity(
+        budget: &mut Budget,
+        old: usize,
+        required: usize,
+        allocate: impl FnOnce(usize) -> Result<(), ResourceError>,
+    ) -> Result<usize, ResourceError> {
+        if required <= old {
+            return Ok(old);
+        }
+        let next = super::next_capacity(old, required)?;
+        // Whole chunks stay in place. Only a partial first vector moves.
+        let replaced = old % CHUNK;
+        budget
+            .grow_storage::<StoredExpression>(next - old + replaced, replaced, || allocate(next))?;
+        Ok(next)
+    }
+
+    fn allocate(nodes: &mut Nodes, next: usize) -> Result<(), ResourceError> {
+        let count = next.div_ceil(CHUNK);
+        nodes
+            .chunks
+            .try_reserve_exact(count - nodes.chunks.len())
+            .map_err(|_| ResourceError::Allocation)?;
+        nodes.chunks.resize_with(count, Vec::new);
+        // Grow the existing vector last so failure can roll back by
+        // dropping only the new chunks.
+        for chunk in nodes.chunks[nodes.logical >> SHIFT..].iter_mut().rev() {
             chunk
-                .try_reserve_exact(CHUNK)
+                .try_reserve_exact(next.min(CHUNK) - chunk.len())
                 .map_err(|_| ResourceError::Allocation)?;
-            nodes
-                .chunks
-                .try_reserve(1)
-                .map_err(|_| ResourceError::Allocation)?;
-            nodes.chunks.push(chunk);
+            debug_assert_eq!(chunk.capacity(), next.min(CHUNK));
         }
         Ok(())
     }
@@ -155,7 +143,22 @@ mod chunked {
 
 #[cfg(test)]
 mod tests {
+    use super::super::StoredExpression;
+    use super::chunked::grow_capacity;
     use super::*;
+
+    #[test]
+    fn replacing_a_partial_chunk_requires_room_for_both_vectors() {
+        let mut budget = Budget::with_limit((8 + 16) * 16 - 1);
+        let mut nodes = chunked::Nodes::default();
+        chunked::grow(&mut budget, &mut nodes, 1).unwrap();
+        assert_eq!(
+            chunked::grow(&mut budget, &mut nodes, 9),
+            Err(ResourceError::Storage)
+        );
+        assert_eq!(nodes.limit(), 8);
+        assert_eq!(budget.snapshot().live_capacity_bytes, 8 * 16);
+    }
 
     #[test]
     fn charge_only_the_next_chunk() {
