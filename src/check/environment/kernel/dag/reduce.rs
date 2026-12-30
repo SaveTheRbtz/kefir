@@ -1047,7 +1047,11 @@ impl Dag<'_, '_, '_, '_> {
                         return Ok(Some(h));
                     }
                     let count = self.small(n)?;
-                    return self.arithmetic(Operation::Add, h, count).map(Some);
+                    let sum = self.arithmetic(Operation::Add, h, count)?;
+                    // The first WHNF stopped at succ. Keep the completed
+                    // numeral so later demands share its digits.
+                    self.info_mut(x).whnf = sum;
+                    return Ok(Some(sum));
                 }
                 Node::Const(ci, 0) if ci == z && args.len == 0 => return self.small(n).map(Some),
                 Node::Const(ci, 0) if ci == s && args.len == 1 => {
@@ -1926,6 +1930,30 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
             }
         });
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn repeated_successor_demands_share_a_wide_numeral() {
+    with_projection_fixture(&binary_fixture(), [104, 5], |d, [nat, flag]| {
+        let (_, _, s) = d.k.nat_ctors().unwrap().unwrap();
+        let succ = d.mk(Node::Const(s, 0)).unwrap();
+        let base = d.small(u64::MAX).unwrap();
+        let inner = d.apps(succ, &[base]).unwrap();
+        let term = d.apps(succ, &[inner]).unwrap();
+        let value = d.natural_operand(term).unwrap().unwrap();
+        assert!(matches!(d.node(value), Node::Wide(_)));
+        assert_eq!(d.natural_operand(term).unwrap(), Some(value));
+        assert_eq!(d.whnf(term).unwrap(), value);
+        assert_eq!(d.info(term).ty(), NONE);
+        let two = d.small(2).unwrap();
+        let expected = d.arithmetic(Operation::Add, base, two).unwrap();
+        assert!(d.natural_order(value, expected).unwrap().is_eq());
+        d.check(term, nat).unwrap();
+        let bad = d.apps(succ, &[flag]).unwrap();
+        assert_eq!(d.natural_operand(bad).unwrap(), None);
+        assert!(d.check(bad, nat).is_err());
+    });
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

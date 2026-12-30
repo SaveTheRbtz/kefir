@@ -130,7 +130,7 @@
     "src/check/environment/kernel/dag/program.rs": "b553683cac4b11881a3a02e63d28edf069a4b6f60b45fcb1159d57d0260ba72d",
     "src/check/environment/kernel/dag/program/tests.rs": "ab5cde0a9b10b9c0e45470ece126ad309aa4c9ad8f22c4d2b7f364c95a23b7b1",
     "src/check/environment/kernel/dag/readback.rs": "32b6867909548d8e15ec13da18560d94469e633c4d0b6aaf139ad56ddd4d3057",
-    "src/check/environment/kernel/dag/reduce.rs": "cf1a42c50b7b1e6a1dcbe4913c4f922380e04f0714184817ef89f94a0b954424",
+    "src/check/environment/kernel/dag/reduce.rs": "5ad827280bce8b7c698ae3b11882d52444119830c2eb20fd07a0aeff7a534a92",
     "src/check/environment/kernel/dag/reduce/powers.rs": "502c6384531ae8d90f420d1854a9fc044f306f18529d8adca7af4f025f089c8d",
     "src/check/environment/kernel/dag/typing.rs": "df4bd736435429d1656479fb96874c2f0bde7d54db9d7fd722c8c633ef7a8b2d",
     "src/check/environment/kernel/levels.rs": "6a524d1f8161335993a8d229706f811a17fd3cc5bf49d1c39f509c8eaa576546",
