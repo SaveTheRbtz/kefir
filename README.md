@@ -12,34 +12,29 @@ inductive types and their recursors from the declarations.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `f8b7bd1`
+Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `95797f2`
 
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 514/514 | **19.0 ± 0.2** | 1,196.3 ± 17.5 | 16.27 |
-| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 56/56 | **492.9** | 17,642.5 | 11.23 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **31.8 ± 0.6** | 1,355.0 ± 29.9 | 10.44 |
-| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **28.9 ± 8.3** | 1,025.1 ± 39.7 | 11.07 |
-| Navier–Stokes | 1/1 | **20.5 ± 7.8** | 727.5 ± 24.8 | 13.82 |
-| [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **18.1** | 518.1 | 11.97 |
-| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **18.0** | 664.5 | 13.85 |
-| [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **17.5** | 663.9 | 6.08 |
-| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **15.9 ± 3.8** | 648.0 ± 10.2 | 9.17 |
-| [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **12.5** | 432.1 | 4.31 |
-| [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **11.9** | 588.5 | 15.51 |
-| [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **10.5** | 396.9 | 8.79 |
-| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **8.9** | 299.5 | 2.52 |
-| [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.5** | 368.4 | 9.36 |
-| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **8.5** | 284.1 | 2.54 |
-| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 0/1 (timeout) | **—** | — | — |
+| Arena | 514/514 | **25.2 ± 1.7** | 1,165.8 ± 7.7 | 31.87 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **24.3 ± 1.0** | 1,111.1 ± 29.3 | 33.04 |
+| Navier–Stokes | 1/1 | **24.2 ± 9.9** | 1,011.0 ± 239.7 | 24.59 |
+| [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **15.6** | 553.9 | 21.81 |
+| [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **14.0** | 665.0 | 23.09 |
+| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **13.4 ± 0.3** | 657.0 ± 15.7 | 24.03 |
+| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **12.5 ± 0.2** | 569.2 ± 2.2 | 19.95 |
+| [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.7** | 436.8 | 15.44 |
+| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **4.5** | 252.4 | 7.29 |
+| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **4.1** | 210.1 | 8.05 |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-Full GRH hit an allocation error on this build and timed out on a follow-up.
-[OpenAI/math and TauCeti](scripts/bench/README.md#coverage) are still in progress.
-The table excludes partial exports. [Single-process measurements](scripts/bench/README.md#sharing-a-proof-queue) cover the newer scheduler.
+The Zen 3 rerun is in progress. Each row above covers a complete project
+on the same binary. See the [previous table](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
+for pending projects. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage)
+have separate coverage notes.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.

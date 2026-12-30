@@ -283,7 +283,7 @@ This checks a stream with all declared axioms allowed. The collector checks for 
 
 ## Zen 3 comparison
 
-The new single-process sweep at `95797f2` matched all 514 Arena outcomes
+The single-process sweep at `95797f2` matched all 514 Arena outcomes
 in each of four passes (25.2 ± 1.7 s). Navier–Stokes checked the same
 747,561 declarations and reported the same assumptions in all four passes
 (24.2 ± 9.9 s). The individual times were 18.80, 29.90, 29.30 and 18.95 s.
@@ -295,29 +295,26 @@ Ryzen 9 5900X with 24 logical CPUs. We trained PGO with Rust 1.101.0 for
 MSVC (LLVM 23.1.8), `znver3`, O3, one codegen unit, fat LTO and static
 mimalloc. Every check had one hour and 96 GiB (`--memory=98304`).
 
-The README adds elapsed time and retired instructions across successful
-checks in each complete pass. For Arena, success means agreement with the
-reference, including rejections. Each row uses the same inputs throughout.
-A single observation has no interval. Repeated observations show the mean
-and a two-sided 95% Student interval for repeat runs of those binaries.
+Each pass starts one checker process with all exports for the project.
+The one-hour timeout covers the invocation. Each input has its own managed
+memory limit. For Arena, success means agreement with the reference,
+including rejections. Each row uses the same inputs throughout. Repeated
+observations show the mean and a two-sided 95% Student interval. A single
+observation has no interval.
 
-The Windows runner now starts one checker per staged project per pass,
-including all 514 Arena inputs together. The one-hour timeout covers the
-invocation. Each input has its own managed memory limit. ETW counts
-instructions by PID and process lifetime. Lost events, gaps and incomplete
-coverage invalidate a count. Peak RAM is the process working set high-water
-mark. The published runs below used separate processes per export. Their
-Arena peaks sum simultaneous working sets sampled every 50 ms, which can
-miss short peaks. Other projects report the largest individual peak.
+ETW counts instructions by PID and process lifetime. Lost events, gaps
+and incomplete coverage invalidate a count. Peak RAM is the largest
+process working set high-water mark across passes. The
+[previous table](https://github.com/SaveTheRbtz/kefir/blob/95797f2/README.md#zen-3-benchmarks)
+used separate processes for each export. Its Arena peaks summed working
+sets sampled every 50 ms. Other projects reported the largest individual
+peak. The two schedules can give different times and memory use for
+multi-export projects.
 
 ### Coverage
 
 Arena, formal-math, Navier–Stokes and both short GRH variants have four
-passes each. Other rows have one. Fermat timed out after reading the file
-in 41 seconds. It averaged 1.07 active CPUs over the hour. Full GRH exited
-twice with code 3. The second run reported `internal.allocation` at
-`GlobalTheory.Mem.R3.SelC.pack_heq` (declaration 855,111). A separate run
-of `1adb93d` read all 61.6 GB in 82 seconds and timed out after one hour.
+passes each. Other rows have one. The remaining projects are running.
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
@@ -328,7 +325,7 @@ separate challenge statement. Physlib includes
 removed the UTF-8 byte order mark from `Generated/Z3GenNonImp.lean`
 in the build copy so Lean could parse it. Times for these groups
 include the dependencies of each export. The checker allows declared axioms,
-including `sorryAx` where present. The Alpoge pass covered all 56
+including `sorryAx` where present. Alpoge comprises 56
 [published solution exports](windows/mit-solutions.csv), including SharpMordell.
 
 The [OpenAI/math catalog](windows/jobs.csv) at

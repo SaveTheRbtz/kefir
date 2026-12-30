@@ -33,10 +33,12 @@ class Publish(unittest.TestCase):
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
     def test_cannot_drop_a_project_root(self):
-        for name in ("lean4lean-2", "formal-eth", "02-SharpMordellConjectureProved"):
-            other = [r for r in self.data["runs"] if r["task"] != name]
+        for name in ("lean4lean-2", "formal-eth"):
+            data = deepcopy(self.data)
+            for row in data["runs"]:
+                row.get("members", {}).pop(name, None)
             with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "Incomplete project"):
-                zen3.render(dict(self.data, runs=other))
+                zen3.render(data)
 
     def test_sum_same_accepted_inputs_once_per_complete_pass(self):
         checks = {"a": {0: accepted(1), 1: accepted(2), 2: accepted(5)},
@@ -55,7 +57,7 @@ class Publish(unittest.TestCase):
         self.assertEqual(zen3.estimate([900, None]), "—")
         for row in self.data["runs"]:
             if row["group"] == "ns":
-                row["outcomes"] = {"decline": 1}
+                row.update(outcomes={"decline": 1}, process_exit=2)
                 row["report"].update(outcome="decline", code="resource.concurrent")
         self.assertIn("| Navier–Stokes | 0/1 (decline) | **—** | — | — |", zen3.render(self.data))
 
@@ -115,6 +117,11 @@ class Publish(unittest.TestCase):
 
     def test_arena_case_instruction_sum_and_oracle_are_checked(self):
         row = next(r for r in self.data["runs"] if r["group"] == "arena")
+        # Older releases ran a separate process for each input.
+        _, refs = zen3.arena.workload(zen3.read(zen3.arena.PINNED_RESULTS), arena_514=True)
+        row.update(file_scheduling="shared", jobs=24, matched=len(refs),
+                   case_instructions=dict.fromkeys(refs, 1), instructions=len(refs))
+        zen3.validate(self.data)
         row["case_instructions"]["mathlib"] += 1
         with self.assertRaises(RuntimeError):
             zen3.render(self.data)
@@ -125,27 +132,24 @@ class Publish(unittest.TestCase):
 
     def test_single_process_arena_has_one_exit_and_counter(self):
         row = next(r for r in self.data["runs"] if r["group"] == "arena")
-        row.update(file_scheduling="single-process", process_exit=1, jobs=1, matched=1)
-        del row["case_instructions"]
+        self.assertEqual(row["file_scheduling"], "single-process")
+        self.assertNotIn("case_instructions", row)
         zen3.validate(self.data)
         row["process_exit"] = 3
         with self.assertRaises(RuntimeError):
             zen3.validate(self.data)
 
     def test_project_time_requires_all_reports_and_full_acceptance(self):
-        cases = [r for r in self.data["runs"] if r["task"].startswith("lean4lean-")]
-        members = {r["task"]: dict(size=r["bytes"], input=r["input"]) for r in cases}
-        reports = {r["task"]: r["report"] for r in cases}
-        row = dict(cases[0], file_scheduling="single-process", members=members, report=reports,
-                   bytes=sum(r["bytes"] for r in cases), outcomes={"accept": len(cases)}, process_exit=0)
+        row = next(r for r in self.data["runs"] if r["task"] == "lean4lean-1")
+        reports = row["report"]
         self.data["runs"] = [row]
         zen3.validate(self.data)
         tasks = {row["task"]: {0: row}}
-        self.assertEqual(zen3.totals(tasks), (len(cases), [(row["seconds"], row["instructions"], row["peak"])]))
+        self.assertEqual(zen3.totals(tasks), (3, [(row["seconds"], row["instructions"], row["peak"])]))
         reports["lean4lean-2"].update(outcome="decline", code="resource.concurrent")
-        row.update(process_exit=2, outcomes={"accept": len(cases) - 1, "decline": 1})
+        row.update(process_exit=2, outcomes={"accept": 2, "decline": 1})
         zen3.validate(self.data)
-        self.assertEqual(zen3.totals(tasks), (len(cases) - 1, []))
+        self.assertEqual(zen3.totals(tasks), (2, []))
         del reports["lean4lean-2"]
         with self.assertRaises(RuntimeError):
             zen3.validate(self.data)
