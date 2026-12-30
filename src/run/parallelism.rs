@@ -7,6 +7,32 @@ impl super::Run {
     pub fn cli_threads(limit: Option<usize>) -> usize {
         *CLI_THREADS.get_or_init(|| limit.unwrap_or(usize::MAX).min(detect()).max(1))
     }
+    // Readers submitted from outside the pool can wait behind the whole
+    // backlog of stealable proofs. Let each worker pull the next file as
+    // soon as it finishes one, keeping output in the caller's order.
+    #[doc(hidden)]
+    pub fn cli_batch(files: &[std::ffi::OsString], drive: impl Fn() + Sync) {
+        let drivers = available().min(files.len());
+        if drivers > 1
+            && files.iter().all(|p| std::path::Path::new(p).is_file())
+            && let Some(pool) = pool()
+        {
+            pool.broadcast(|_| drive());
+            return;
+        }
+        // Keep potentially blocking streams outside the proof pool.
+        std::thread::scope(|scope| {
+            for _ in 1..drivers {
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, &drive)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            drive();
+        });
+    }
 }
 
 pub(crate) fn available() -> usize {

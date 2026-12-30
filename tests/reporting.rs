@@ -151,14 +151,32 @@ fn files_have_independent_reports_in_argument_order() {
     for threads in [1, 2, 4] {
         for (files, exit, expected) in [
             (vec![accepted, accepted], 0, vec!["accept", "accept"]),
+            #[cfg(target_os = "linux")]
+            (
+                vec![rejected, "/dev/stdin", accepted],
+                1,
+                vec!["reject", "accept", "accept"],
+            ),
             (vec![rejected, accepted], 1, vec!["reject", "accept"]),
+            (
+                vec![accepted, rejected, rejected, accepted, accepted],
+                1,
+                vec!["accept", "reject", "reject", "accept", "accept"],
+            ),
             (
                 vec![accepted, missing, rejected, accepted],
                 3,
                 vec!["accept", "input_error", "reject", "accept"],
             ),
         ] {
-            let out = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"))
+            let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"));
+            #[cfg(target_os = "linux")]
+            if files.contains(&"/dev/stdin") {
+                let (pipe, mut writer) = std::io::pipe().unwrap();
+                writer.write_all(HEADER.as_bytes()).unwrap();
+                command.stdin(pipe);
+            }
+            let out = command
                 .env("IN", missing)
                 .arg("check")
                 .arg(format!("--proof-threads={threads}"))

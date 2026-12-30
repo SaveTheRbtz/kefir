@@ -108,15 +108,13 @@ impl Arguments {
     }
 
     fn run(&self) -> i32 {
-        let threads = Run::cli_threads(self.proof_threads);
+        Run::cli_threads(self.proof_threads);
         let mut stdout = std::io::stdout();
         match self.files.as_slice() {
             [] => return self.check(std::env::var_os("IN").as_deref(), &mut stdout),
             [file] => return self.check(Some(file), &mut stdout),
             _ => {}
         }
-        // Each driver waits outside the shared pool while its reader and
-        // proofs execute there. Never wait for a pipe or stdout on a worker.
         let mut reports = vec![(3, Vec::new()); self.files.len()];
         let pending = std::sync::Mutex::new(self.files.iter().zip(&mut reports));
         let drive = || loop {
@@ -125,17 +123,7 @@ impl Arguments {
             };
             *status = self.check(Some(path), out);
         };
-        std::thread::scope(|scope| {
-            for _ in 1..threads.min(self.files.len()) {
-                if std::thread::Builder::new()
-                    .spawn_scoped(scope, drive)
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            drive();
-        });
+        Run::cli_batch(&self.files, drive);
         let mut status = 0;
         for (code, report) in reports {
             if report.is_empty() || stdout.write_all(&report).is_err() {
