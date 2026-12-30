@@ -886,6 +886,25 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
 }
 
 #[test]
+fn an_interrupted_closed_operand_releases_the_compiler_frame() {
+    let mut c = Example::new();
+    let prop = c.push(Sort(LevelId::ZERO));
+    c.run(|d| {
+        // Allow entry into the piece, then stop as its closed operand opens.
+        let saved = d.k.limit;
+        d.k.limit_total(d.k.steps + 1);
+        let mut p = Program::new(0, 0);
+        let result = d.compile_piece(&mut p, prop, true);
+        d.k.restore_limit(saved);
+        assert!(matches!(result, Err(KErr::Abort)));
+        assert_eq!(d.k.depth, 0);
+        assert_eq!(p.len, 0);
+        let mut retry = Program::new(0, 0);
+        assert!(d.compile_piece(&mut retry, prop, true).unwrap());
+    });
+}
+
+#[test]
 fn interrupted_named_delta_never_publishes_partial_code() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
