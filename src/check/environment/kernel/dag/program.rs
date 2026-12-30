@@ -105,7 +105,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let flat = self.h.code[pc] >= CALL;
         cache_event!(DeltaFlat, lookup(flat));
         let value = if flat {
-            self.run_flat(pc, end, args)?
+            self.run_flat(pc, end, args, NONE)?
         } else {
             self.run_piece(pc, end, args, inputs)?
         };
@@ -183,21 +183,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                     }
                 };
                 cache_event!(SignatureHint, lookup(hint != NONE));
-                if hint != NONE && self.matches_flat(pc, end, args, hint)? {
-                    if ends == 0 {
-                        break hint;
-                    }
-                    // Only a verified type can reach this point.
-                    checked += 1;
-                    pc = end;
-                    continue;
-                }
-                let domain = self.run_flat(pc, end, args)?;
+                let domain = self.run_flat(pc, end, args, hint)?;
                 if ends != 0 && hint != NONE {
-                    // The hint is the verified intrinsic type of this very
-                    // operand. Neither substitution nor conversion can
-                    // change that judgment. Finish it without deriving twice.
-                    self.verify_equal(hint, domain)?;
+                    // The operand's intrinsic type is already verified.
+                    if hint != domain {
+                        self.verify_equal(hint, domain)?;
+                    }
                     checked += 1;
                     pc = end;
                     continue;
@@ -230,34 +221,10 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
     }
 
-    // Compare a verified type or supplied result directly with a flat
-    // signature. A typed application with a lambda head must still beta
-    // reduce. The compiler restricts every index to the checked prefix.
+    // Resolve the operands once, whether the hint matches or we need
+    // to build the application. A typed lambda must still beta-reduce.
     #[inline]
-    fn matches_flat(&mut self, pc: usize, end: usize, args: Args, ty: Id) -> R<bool> {
-        let n = end - pc - 2;
-        debug_assert_eq!(self.h.code[pc], CALL | n as u32);
-        let hit = if let Node::App(head, span, _) = self.node(ty)
-            && span.len as usize == n
-            && self.operand(self.h.code[end - 1], args) == head
-            && !matches!(self.node(head), Node::Lam(..))
-        {
-            self.k.steps_by(1 + u64::from(span.len))?;
-            self.h.code[pc + 1..end - 1]
-                .iter()
-                .zip(self.slice(span))
-                .all(|(&op, &word)| self.operand(op, args) == word)
-        } else {
-            false
-        };
-        cache_event!(SignatureIdentity, lookup(hit));
-        Ok(hit)
-    }
-
-    // All interior words select arguments directly. Resolve them before
-    // any operation that could grow the edge or code array.
-    #[inline]
-    fn run_flat(&mut self, pc: usize, end: usize, args: Args) -> R<Id> {
+    fn run_flat(&mut self, pc: usize, end: usize, args: Args, hint: Id) -> R<Id> {
         let n = end - pc - 2;
         debug_assert_eq!(self.h.code[pc], CALL | n as u32);
         let f = self.operand(self.h.code[end - 1], args);
@@ -265,6 +232,22 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let actual = &mut actual[..n];
         for (i, value) in actual.iter_mut().enumerate() {
             *value = self.operand(self.h.code[pc + 1 + i], args);
+        }
+        if hint != NONE {
+            let hit = if let Node::App(head, span, _) = self.node(hint)
+                && head == f
+                && span.len as usize == n
+                && !matches!(self.node(f), Node::Lam(..))
+            {
+                self.k.steps_by(1 + u64::from(span.len))?;
+                self.slice(span) == actual
+            } else {
+                false
+            };
+            cache_event!(SignatureIdentity, lookup(hit));
+            if hit {
+                return Ok(hint);
+            }
         }
         self.program_call(f, actual)
     }
@@ -393,7 +376,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let value = if pc + 1 == end {
             self.operand(self.h.code[pc], prefix)
         } else if self.h.code[pc] >= CALL {
-            self.run_flat(pc, end, prefix)?
+            self.run_flat(pc, end, prefix, NONE)?
         } else {
             self.run_piece(pc, end, prefix, arity)?
         };

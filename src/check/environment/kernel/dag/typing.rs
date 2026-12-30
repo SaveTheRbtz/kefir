@@ -847,14 +847,9 @@ impl Dag<'_, '_, '_, '_> {
         // to prove this equation. Resume it once under the caller's limit.
         if self.uncertain && !self.finishing {
             self.finishing = true;
-            // The interrupted probe may have left frames for this equation.
-            if self.suspended.is_empty() {
-                drop(std::mem::take(&mut self.misses));
-                drop(std::mem::take(&mut self.projection_prefix));
-                self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
-            } else {
-                self.misses.clear();
-            }
+            // Only failures depend on the probe limit. Keep completed
+            // field judgments and any suspended frames until finish.
+            self.misses.clear();
             let r = self.equal(actual, expected, Compared::Types);
             self.finishing = false;
             if r? {
@@ -1738,11 +1733,12 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         let depth = (d.k.depth, d.next_local);
         // A recursive lookup can still need this entry after an equation
         // retry. Clearing misses must leave its storage charged.
-        let key = (1, 0, NONE);
+        let key = (ExprId::from_stored_original(1), 0, NONE);
         map_put(d.k.b, &mut d.reserved, &mut d.h.source, key, prop).unwrap();
         let live = d.k.b.snapshot().live_capacity_bytes;
         let graph = d.reserved;
         seed(d);
+        let scratch = d.scratch_bytes;
         let start = d.k.steps;
         assert!(matches!(
             d.require_type_equal(prop, proxy),
@@ -1763,18 +1759,18 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         d.k.restore_limit(saved);
         assert!(!d.finishing);
         assert!(d.h.equal_pairs[0].is_empty());
-        assert_eq!(d.scratch_bytes, 0);
-        assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
+        assert_eq!(d.scratch_bytes, scratch);
+        assert_eq!(d.k.b.snapshot().live_capacity_bytes, live + scratch);
         assert_eq!(d.h.source[&key], prop);
 
         seed(d);
         d.require_type_equal(prop, proxy).unwrap();
-        assert_eq!(d.scratch_bytes, 0);
+        assert_eq!(d.scratch_bytes, scratch);
         assert!(d.misses.is_empty());
         assert!(d.h.equal_pairs[0].contains_key(&(prop, proxy)));
         assert_eq!(
             d.k.b.snapshot().live_capacity_bytes,
-            live + (d.reserved - graph)
+            live + scratch + (d.reserved - graph)
         );
         assert_eq!(d.h.source[&key], prop);
         assert_eq!(d.info(proxy).ty(), NONE);
@@ -1824,6 +1820,13 @@ fn projection_prefixes_respect_subject_and_verification() {
         let switch = d.known(x0).unwrap();
         assert_eq!(d.info(x0).ty(), NONE);
         assert_eq!(d.infer(y0).unwrap(), switch);
+        // Retrying a different equation must keep verified fields.
+        d.uncertain = true;
+        let prop = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        assert!(matches!(
+            d.require_type_equal(ty, prop),
+            Err(KErr::Unsupported)
+        ));
         assert!(d.projection_prefix.contains_key(&(y, ty | TYPED_BIT)));
         assert!(!d.projection_prefix.contains_key(&(x, ty | TYPED_BIT)));
         assert_eq!(d.known(x1).unwrap(), switch);

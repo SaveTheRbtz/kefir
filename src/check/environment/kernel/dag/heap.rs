@@ -60,7 +60,7 @@ pub(super) struct Heap {
     index: Directory,
     pub(super) code: Vec<u32>,
     // Source expression, captured bindings, and universe instance.
-    pub(super) source: Map<(u32, u32, u32), Id>,
+    pub(super) source: Map<(ExprId, u32, u32), Id>,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
 
@@ -1516,7 +1516,7 @@ mod tests {
     }
 
     #[test]
-    fn source_and_closures_keep_exact_bindings_and_origin() {
+    fn closures_keep_exact_bindings_and_origin() {
         with_empty(|d| {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
             let a = d.fresh(t).unwrap();
@@ -1541,13 +1541,6 @@ mod tests {
             assert_ne!(lam, d.mk(Node::Lam(t, Scope { env: right, ..s })).unwrap());
             assert_ne!(lam, d.mk(Node::Lam(t, Scope { li: 0, ..s })).unwrap());
             assert_ne!(lam, d.mk(Node::Pi(t, s)).unwrap());
-            let key = |env| (body.slot(), env, NONE);
-            for (env, id) in [(left, a), (right, b)] {
-                map_put(d.k.b, &mut d.reserved, &mut d.h.source, key(env), id).unwrap();
-            }
-            assert!(!d.h.source.contains_key(&(body.slot(), left, 0)));
-            assert_eq!(d.h.source[&key(left)], a);
-            assert_eq!(d.h.source[&key(right)], b);
         });
     }
 }

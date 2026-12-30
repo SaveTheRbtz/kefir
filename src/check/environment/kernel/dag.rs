@@ -254,6 +254,7 @@ crate::resource::charged::charged! {
     Frame => 40,
     (ExprId, ExprId, u32) => 12,
     ((ExprId, ExprId, u32), ()) => 12,
+    ((ExprId, u32, u32), Id) => 16,
 }
 
 struct Dag<'k, 'e, 'w, 'r> {
@@ -628,8 +629,8 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         }
     }
     // A motive often repeats the checked statement under extra binders.
-    // Its newest slot is still pending. Neither depth nor ancestry proves
-    // equality: verify every shifted free index and every local binder.
+    // Match locally bound indices exactly and compare only the outer
+    // values actually read. Slot zero of the new scope is still pending.
     fn weakened(
         &mut self,
         base: Expression<'w>,
@@ -637,15 +638,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         row: Expression<'w>,
         env: u32,
     ) -> R<bool> {
-        let by = row.loose_range() - base.loose_range();
-        self.k.steps_by(u64::from(by))?;
-        let prefix = self.ancestor(env, by - 1)?;
-        let skip = u32::from(prefix != outer);
-        // A motive may have been checked with a different scrutinee.
-        // In that case its body must never read the mismatched slot.
-        if skip != 0 && (prefix == 0 || outer == 0 || self.outer(prefix) != self.outer(outer)) {
-            return Ok(false);
-        }
         let mut bytes = 0;
         let mut todo = Vec::new();
         let result = (|| {
@@ -671,7 +663,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 let b = b.kind(exprs, self.k.levels, self.k.b)?;
                 match (a, b) {
                     (Bound(i), Bound(j)) if i < bound && i == j => (),
-                    (Bound(i), Bound(j)) if i >= bound + skip && i.checked_add(by) == Some(j) => (),
+                    (Bound(i), Bound(j)) if i >= bound && j > bound => {
+                        if self.slot(outer, i - bound)? != self.slot(env, j - bound - 1)? {
+                            return Ok(false);
+                        }
+                    }
                     (App(f, x), App(g, y)) => todo.extend([(x, y, bound), (f, g, bound)]),
                     (Lambda(_, d, t, _), Lambda(_, e, u, _)) | (Pi(_, d, t, _), Pi(_, e, u, _)) => {
                         todo.extend([(t, u, bound + 1), (d, e, bound)])
@@ -850,12 +846,12 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         } else {
             li
         };
-        let key = (e.slot(), capture, li);
+        let key = (e, capture, li);
         // An identity template may read unreduced syntax. Never use a
         // template for an original or change a checked local's type.
         let hit = self.h.source.get(&key).or_else(|| {
             if li == 0 && self.k.checked_context.is_none() {
-                self.h.source.get(&(e.slot(), capture, NONE))
+                self.h.source.get(&(e, capture, NONE))
             } else {
                 None
             }

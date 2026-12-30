@@ -175,6 +175,8 @@ fn a_repeated_motive_can_ignore_only_an_unused_scrutinee() {
     let [i, j, k] = [1, 2, 3].map(|n| c.push(Bound(n)));
     let [base, copy, reads, shifted] = [(i, j), (j, k), (i, i), (j, j)]
         .map(|(a, b)| c.push(Pi(NameId::ANONYMOUS, a, b, Explicit)));
+    let deep = c.push(Bound(4));
+    let spaced = c.push(Pi(NameId::ANONYMOUS, deep, k, Explicit));
     c.run(|d| {
         let p = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
         let x = d.fresh(p).unwrap();
@@ -192,6 +194,15 @@ fn a_repeated_motive_can_ignore_only_an_unused_scrutinee() {
         d.target = Some((ty, original, value));
         assert!(d.weakened(ty, original, next, other).unwrap());
         assert!(!d.weakened(ty, original, next, different).unwrap());
+        // The two captures move by different amounts under extra binders.
+        let spaced = d.k.exprs.get(spaced, d.k.b).unwrap();
+        let gap = d.push(env, z).unwrap();
+        let gaps = d.push(gap, y).unwrap();
+        let gaps = d.push(gaps, p).unwrap();
+        assert!(d.weakened(reads, original, spaced, gaps).unwrap());
+        let altered = d.push(gap, z).unwrap();
+        let altered = d.push(altered, p).unwrap();
+        assert!(!d.weakened(reads, original, spaced, altered).unwrap());
         // #1 inside the Pi reads the original scrutinee.
         assert!(!d.weakened(reads, original, shifted, other).unwrap());
         assert_eq!(
@@ -564,8 +575,8 @@ fn a_dropped_template_argument_still_needs_its_original_judgment() {
         assert_eq!(d.eval(good, env, 0).unwrap(), captured);
         assert_eq!(d.eval(bad, env, 0).unwrap(), captured);
         for arg in [valid, invalid] {
-            assert!(!d.h.source.contains_key(&(arg.slot(), 0, 0)));
-            assert!(!d.h.source.contains_key(&(arg.slot(), 0, NONE)));
+            assert!(!d.h.source.contains_key(&(arg, 0, 0)));
+            assert!(!d.h.source.contains_key(&(arg, 0, NONE)));
         }
 
         // Both originals reduce to the same value. Even a provisional
@@ -1196,17 +1207,16 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         assert_ne!(raw, p);
         let redex = d.apps(f, &[left, p, q, h]).unwrap();
         let (_, redex_args) = d.parts(redex);
-        assert!(
-            !d.matches_flat(start + 2, start + 6, redex_args, raw)
-                .unwrap()
+        assert_eq!(
+            d.run_flat(start + 2, start + 6, redex_args, raw).unwrap(),
+            p
         );
-        assert_eq!(d.run_flat(start + 2, start + 6, redex_args).unwrap(), p);
         assert_eq!(d.signature_result(ty, redex_args).unwrap(), Some(q));
 
         // Even an exact match must charge for reading all edges.
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 2);
-        let stopped = d.matches_flat(start + 6, start + 10, args, qp);
+        let stopped = d.run_flat(start + 6, start + 10, args, qp);
         d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
     });
@@ -2365,11 +2375,11 @@ fn interrupted_evaluation_publishes_no_result() {
         d.k.restore_limit(bounds);
         assert_eq!(d.k.depth, 0);
         assert_eq!(d.reserved, before);
-        assert!(!d.h.source.contains_key(&(app.slot(), env, NONE)));
+        assert!(!d.h.source.contains_key(&(app, env, NONE)));
         // A failed first visit cannot authorize a cache hit. Retry
         // the original evaluation within this graph.
         let id = d.eval(app, env, NONE).unwrap();
-        assert_eq!(d.h.source[&(app.slot(), env, NONE)], id);
+        assert_eq!(d.h.source[&(app, env, NONE)], id);
         assert_eq!(id, d.apps(g, &[ty]).unwrap());
         let parked = d.reserved;
         let live = d.k.b.snapshot().live_capacity_bytes;

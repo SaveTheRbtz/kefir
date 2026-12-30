@@ -865,7 +865,6 @@ crate::resource::charged::charged! {
     ((u32, u32), LevelId) => 12,
     ((u32, u32), (u32, u32)) => 16,
     ((u32, u32), u32) => 12,
-    ((u32, u32, u32), u32) => 16,
     CInfo => 60,
 }
 

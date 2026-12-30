@@ -80,7 +80,7 @@ fn a_refused_resize_preserves_the_source_index_and_its_charge() {
     let mut b = Budget::with_limit(4096);
     let mut reserved = 0;
     let mut source = Map::default();
-    let key = |i: u32| (i, 0, NONE);
+    let key = |i| (ExprId::from_stored_original(i), 0, NONE);
     let mut next = 0;
     while source.is_empty() || source.len() < source.capacity() {
         map_put(&mut b, &mut reserved, &mut source, key(next), next).unwrap();
