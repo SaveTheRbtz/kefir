@@ -65,7 +65,6 @@ caches! {
     SignatureHint => "flat_signature_has_hint", Probes;
     SignatureIdentity => "flat_signature_match", Probes;
     DagProgramWords => "named_delta_bindings_skipped", Probes;
-    DagContexts => "independent_context_rows", Bytes;
     Interned => "interned_graph_nodes", Bytes;
     Views => "restored_constant_views", Probes;
     UniverseWalk => "universe_walk", Bytes;
@@ -80,7 +79,6 @@ caches! {
     Producers => "committed_producers", Bytes;
     Graph => "retained_graph", Limited;
     Donors => "proof_statement_donors", Bytes;
-    Evaluation => "evaluation_memo", Bytes;
 }
 const COUNT: usize = CACHES.len();
 

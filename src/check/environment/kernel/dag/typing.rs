@@ -1615,8 +1615,6 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         ));
         assert_eq!(d.info(bad).ty(), NONE);
     }
-    let conflicts = d.conflict_work;
-    d.conflict_work = CONTEXTS as u64;
     assert_eq!(d.eval(spilled, 0, 0).unwrap(), p);
     let unverified = d.eval(spilled, 0, NONE).unwrap();
     assert_ne!(unverified, p);
@@ -1624,7 +1622,6 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         d.infer(unverified),
         Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
     ));
-    d.conflict_work = conflicts;
     let mark = d.next_local;
     for e in [bad_app, bad_let, bad_lam] {
         let bad = d.eval(e, 0, NONE).unwrap();
@@ -1741,8 +1738,8 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         let depth = (d.k.depth, d.next_local);
         // A recursive lookup can still need this entry after an equation
         // retry. Clearing misses must leave its storage charged.
-        let key = ExprId::from_stored_original(1);
-        d.save(key, 0, NONE, prop).unwrap();
+        let key = (1, 0, NONE);
+        map_put(d.k.b, &mut d.reserved, &mut d.h.source, key, prop).unwrap();
         let live = d.k.b.snapshot().live_capacity_bytes;
         let graph = d.reserved;
         seed(d);
@@ -1768,7 +1765,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         assert!(d.h.equal_pairs[0].is_empty());
         assert_eq!(d.scratch_bytes, 0);
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
-        assert_eq!(d.cached(key, 0, NONE), Some(prop));
+        assert_eq!(d.h.source[&key], prop);
 
         seed(d);
         d.require_type_equal(prop, proxy).unwrap();
@@ -1779,7 +1776,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
             d.k.b.snapshot().live_capacity_bytes,
             live + (d.reserved - graph)
         );
-        assert_eq!(d.cached(key, 0, NONE), Some(prop));
+        assert_eq!(d.h.source[&key], prop);
         assert_eq!(d.info(proxy).ty(), NONE);
         assert!(matches!(
             d.require_type_equal(prop, ty),

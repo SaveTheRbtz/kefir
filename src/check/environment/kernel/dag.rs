@@ -172,165 +172,7 @@ pub(super) struct Stored {
     next_local: u32,
 }
 crate::resource::charged::charged! {
-    Vec<u64> => 24,
     Vec<Id> => 24,
-}
-
-const VACANT: ContextRow = ContextRow {
-    pair: 0,
-    instance: 0,
-    result: NONE,
-};
-const CONTEXTS: usize = 1 << 18;
-
-#[derive(Default)]
-struct Contexts {
-    rows: Vec<ContextRow>,
-    // One monotone bit per *maximum-size* direct bucket. Travels only
-    // with its graph, independent of direct table growth and replacement.
-    protected: Vec<u64>,
-    occupied: usize,
-}
-
-impl Contexts {
-    const WORDS: usize = CONTEXTS / u64::BITS as usize;
-    const BYTES: u64 = (Self::WORDS * crate::resource::charged::bytes::<u64>()) as u64;
-
-    // This filter carries no value and grants no checking authority.
-    // Mark before descent, so at most one protected miss per bucket can
-    // bypass Exact. Interrupted evaluations and colliding keys merely
-    // force an earlier exact probe. No word is ever cleared in a graph.
-    #[inline]
-    fn first_protected(
-        &mut self,
-        address: usize,
-        budget: &mut Budget,
-        reserved: &mut u64,
-    ) -> R<bool> {
-        if self.protected.is_empty() {
-            // Exact lookup is still available when this optional filter
-            // would exceed either of the remaining budgets.
-            if !budget.has_storage_headroom(Self::BYTES)
-                || !budget.has_work_headroom(Self::WORDS as u64)
-            {
-                return Ok(false);
-            }
-            budget.charge_work(Self::WORDS as u64)?;
-            room(budget, reserved, &mut self.protected, Self::WORDS)?;
-            self.protected.resize(Self::WORDS, 0);
-        }
-        let bucket = address & (CONTEXTS - 1);
-        let word = &mut self.protected[bucket / u64::BITS as usize];
-        let bit = 1u64 << (bucket % u64::BITS as usize);
-        let old = *word;
-        *word = old | bit;
-        Ok(old & bit == 0)
-    }
-
-    #[inline]
-    fn promote(&mut self, pair: u64, instance: u32, result: Id) {
-        // The direct table may still be empty. A promotion cannot allocate.
-        if !self.needs_room() {
-            self.install(
-                ContextRow {
-                    pair,
-                    instance,
-                    result,
-                },
-                Self::address(pair, instance),
-            );
-        }
-    }
-
-    #[inline(always)]
-    fn address(pair: u64, li: u32) -> usize {
-        // For fixed bindings and universes, consecutive syntax rows
-        // occupy consecutive buckets, wrapping at the table boundary.
-        // Only placement wraps. A hit still requires the full key.
-        let slot = pair as u32;
-        let capture = (pair >> 32) as u32;
-        let instance = if li == NONE { 0 } else { li };
-        slot.wrapping_add(capture.wrapping_mul(0x6659_fd93))
-            .wrapping_add(instance.wrapping_mul(0x85eb_ca6b)) as usize
-    }
-
-    // Identity templates can use original syntax. The reverse would
-    // lose premises discarded by beta or zeta. Only instance zero can
-    // match a vacant row, so an original (li == NONE) can determine
-    // a hit entirely from the key, including a result of ID zero.
-    #[inline(always)]
-    fn probe<const TEMPLATE: bool>(&self, pair: u64, li: u32, address: usize) -> Option<Id> {
-        if self.rows.is_empty() {
-            return None;
-        }
-        let row = self.rows[address & (self.rows.len() - 1)];
-        let hit = row.pair == pair
-            && (row.instance == li || (TEMPLATE && li == 0 && row.instance == NONE))
-            && (li != VACANT.instance || row.result != NONE);
-        hit.then_some(row.result)
-    }
-
-    // The low bits of the address stay fixed. On doubling a row can only
-    // remain in its old slot or move to its unique upper-half partner.
-    #[cold]
-    fn grow(&mut self, budget: &mut Budget, reserved: &mut u64) -> R<()> {
-        let old = self.rows.len();
-        let new = (2 * old).max(LOSSY_START);
-        room(budget, reserved, &mut self.rows, new - old)?;
-        self.rows.resize(new, VACANT);
-        for i in 0..old {
-            let row = self.rows[i];
-            if row.result != NONE && Self::address(row.pair, row.instance) & old != 0 {
-                self.rows[i + old] = row;
-                self.rows[i] = VACANT;
-            }
-        }
-        Ok(())
-    }
-
-    // Recompute the masked address after recursion. A child can grow the table or replace this very bucket.
-    #[inline]
-    fn publish(
-        &mut self,
-        row: ContextRow,
-        address: usize,
-        budget: &mut Budget,
-        reserved: &mut u64,
-    ) -> R<bool> {
-        if self.needs_room() {
-            self.grow(budget, reserved)?;
-        }
-        Ok(self.install(row, address))
-    }
-
-    #[inline]
-    fn needs_room(&self) -> bool {
-        self.rows.len() < CONTEXTS && self.occupied * 2 >= self.rows.len()
-    }
-
-    #[inline]
-    fn install(&mut self, row: ContextRow, address: usize) -> bool {
-        debug_assert_ne!(row.result, NONE);
-        debug_assert!(!self.needs_room());
-        let size = self.rows.len();
-        let slot = &mut self.rows[address & (size - 1)];
-        let displaced = slot.result != NONE;
-        *slot = row;
-        self.occupied += usize::from(!displaced);
-        #[cfg(feature = "cache-stats")]
-        if displaced {
-            crate::cache_stats::Cache::DagContexts.evict();
-        }
-        cache_event!(
-            DagContexts,
-            admit(
-                self.occupied,
-                size,
-                (size * crate::resource::charged::bytes::<ContextRow>()) as u64
-            )
-        );
-        displaced
-    }
 }
 
 // Each link in the display holds an immutable environment's parent
@@ -426,7 +268,6 @@ struct Dag<'k, 'e, 'w, 'r> {
     source_levels: usize,
     reserved: u64,
     next_local: u32,
-    conflict_work: u64,
     display: Display,
     // Per subject and instantiated record (including verification mode),
     // keep the last field index and the constructor Pi at that field.
@@ -536,7 +377,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             h: heap::Heap::default(),
             reserved: 0,
             next_local: 0,
-            conflict_work: 0,
             display: Display::default(),
             projection_prefix: Map::default(),
             suspended: Vec::new(),
@@ -583,7 +423,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.h = state.h;
         self.reserved = state.reserved;
         self.next_local = state.next_local;
-        self.conflict_work = 0;
         self.display.root = 0;
         self.display.depth = 0;
         Ok(())
@@ -1011,116 +850,31 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         } else {
             li
         };
-        let pair = u64::from(e.slot()) | (u64::from(capture) << 32);
-        let address = Contexts::address(pair, li);
-        // A checked local's identity includes its type. Reusing an
-        // original Pi for an identity template would change that type's
-        // closure marker whenever a source read displaced the template.
-        let hit = if SRC || self.k.checked_context.is_some() {
-            self.h.contexts.probe::<false>(pair, li, address)
-        } else {
-            self.h.contexts.probe::<true>(pair, li, address)
-        };
-        cache_event!(DagContexts, lookup(hit.is_some()));
-        if let Some(id) = hit {
-            cache_event!(DagSources, lookup(true));
+        let key = (e.slot(), capture, li);
+        // An identity template may read unreduced syntax. Never use a
+        // template for an original or change a checked local's type.
+        let hit = self.h.source.get(&key).or_else(|| {
+            if li == 0 && self.k.checked_context.is_none() {
+                self.h.source.get(&(e.slot(), capture, NONE))
+            } else {
+                None
+            }
+        });
+        cache_event!(DagSources, lookup(hit.is_some()));
+        if let Some(&id) = hit {
             return Ok(id);
         }
         if pending != NONE {
             env = self.push(env, pending)?;
         }
-        self.eval_new::<SRC>(n, env, li, pair, address)
-    }
-
-    #[inline(never)]
-    fn eval_new<const SRC: bool>(
-        &mut self,
-        n: Expression<'w>,
-        env: u32,
-        li: u32,
-        pair: u64,
-        address: usize,
-    ) -> R<Id> {
-        // Repeatedly colliding parents of a shared DAG can amplify work
-        // exponentially in an unguarded direct cache. When conflicting
-        // writes cost a table's worth of steps in this attempt, resolve
-        // further misses exactly. The existing meter includes the children,
-        // so wide rows consume this allowance faster than cheap leaves.
-        if self.conflict_work >= CONTEXTS as u64 {
-            return self.eval_protected(n, env, li, (pair >> 32) as u32);
-        }
-        cache_event!(DagSources, lookup(false));
-        let before = self.k.steps;
-        let prior = self.conflict_work;
         self.k.enter()?;
         let result = self.build::<SRC>(n, env, li);
         self.k.leave();
         let id = result?;
-        let row = ContextRow {
-            pair,
-            instance: li,
-            result: id,
-        };
-        if self
-            .h
-            .contexts
-            .publish(row, address, self.k.b, &mut self.reserved)?
-        {
-            // Charge the union of conflicting subtrees to the heuristic.
-            // The parent interval already covers any displaced children.
-            // The actual step and storage ledgers are unchanged.
-            self.conflict_work = prior.saturating_add(self.k.steps - before);
-        }
+        map_put(self.k.b, &mut self.reserved, &mut self.h.source, key, id)?;
         Ok(id)
     }
 
-    // Existing exact directory, only used to break conflict amplification.
-    // A direct insertion pending in an older frame cannot evict these rows.
-    #[cold]
-    fn eval_protected(&mut self, n: Expression<'w>, env: u32, li: u32, capture: u32) -> R<Id> {
-        let pair = u64::from(n.id().slot()) | (u64::from(capture) << 32);
-        if n.is_application()
-            && self.h.contexts.first_protected(
-                Contexts::address(pair, li),
-                self.k.b,
-                &mut self.reserved,
-            )?
-        {
-            cache_event!(DagSources, lookup(false));
-            let id = self.evaluate_source(n, env, li)?;
-            self.h.contexts.promote(pair, li, id);
-            return Ok(id);
-        }
-        let vacancy = match self.h.source.dag_source(n.id().slot(), capture, li) {
-            MemoProbe::Hit(id) => {
-                cache_event!(Evaluation, lookup(true));
-                cache_event!(DagSources, lookup(true));
-                // Keep the exact entry as the backstop against direct collisions.
-                self.h.contexts.promote(pair, li, id);
-                return Ok(id);
-            }
-            MemoProbe::Miss(place) => place,
-        };
-        cache_event!(Evaluation, lookup(false));
-        cache_event!(DagSources, lookup(false));
-        let id = self.evaluate_source(n, env, li)?;
-        self.h
-            .source
-            .insert_probed(id, vacancy, self.k.b, &mut self.reserved)?;
-        Ok(id)
-    }
-
-    #[inline]
-    fn evaluate_source(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
-        self.k.enter()?;
-        let r = if li == NONE {
-            self.build::<true>(n, env, li)
-        } else {
-            self.build::<false>(n, env, li)
-        };
-        self.k.leave();
-        r
-    }
     // Collect a wide application spine once, in reverse order.
     #[cold]
     fn wide(&mut self, mut head: ExprId, suffix: &[u32], env: u32, li: u32) -> R<Id> {
@@ -1236,7 +990,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn build<const SRC: bool>(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
         let src = SRC;
         let li = if SRC { NONE } else { li };
@@ -1644,7 +1398,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
     let once = push(Let(n, prop, h, p, false));
     let twice = push(Let(n, prop, h, once, false));
 
-    // A source read of the very same Pi overwrites the direct cache
+    // A source read of the very same Pi fills the index
     // between two occurrences of one checked local. Its identity is fixed.
     {
         let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
@@ -2068,133 +1822,6 @@ fn shrinking_prefix_retires_the_entire_graph_and_charge() {
         assert_eq!(d.k.graph.dag.reserved, 0);
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, base);
     });
-}
-
-#[cfg(test)]
-#[test]
-fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
-    let mut b = Budget::new();
-    let mut reserved = 0;
-    let mut c = Contexts::default();
-    assert_eq!(c.probe::<false>(0, NONE, 0), None);
-    assert_ne!(VACANT.instance, NONE);
-    c.grow(&mut b, &mut reserved).unwrap();
-    assert_eq!(c.probe::<false>(0, NONE, 0), None);
-    assert_eq!(c.probe::<true>(0, 0, 0), None);
-    // The low half is source, the high half capture. These placements
-    // are all distinct at the initial size (the multiplier is odd).
-    for i in 0..=LOSSY_START / 2 {
-        let pair = (i as u64) << 32;
-        let row = ContextRow {
-            pair,
-            instance: NONE,
-            result: i as Id,
-        };
-        let addr = Contexts::address(pair, NONE);
-        assert!(!c.publish(row, addr, &mut b, &mut reserved).unwrap());
-    }
-    assert_eq!(c.rows.len(), 2 * LOSSY_START);
-    assert_eq!(reserved, (c.rows.len() * 16) as u64);
-    for i in 0..=LOSSY_START / 2 {
-        let pair = (i as u64) << 32;
-        let addr = Contexts::address(pair, NONE);
-        assert_eq!(c.probe::<false>(pair, NONE, addr), Some(i as Id));
-        // Consecutive source slots stay adjacent across wraparound.
-        // A full turn through the table must miss on the source key.
-        let mask = c.rows.len() - 1;
-        let next = Contexts::address(pair + 1, NONE);
-        assert_eq!(next & mask, addr.wrapping_add(1) & mask);
-        let alias = pair + c.rows.len() as u64;
-        let same_bucket = Contexts::address(alias, NONE);
-        assert_eq!(same_bucket & mask, addr & mask);
-        assert_eq!(c.probe::<false>(alias, NONE, same_bucket), None);
-        assert_eq!(c.probe::<true>(alias, 0, same_bucket), None);
-        // Even a deliberately wrong caller-supplied address cannot alias.
-        assert_eq!(c.probe::<false>(pair ^ 1, NONE, addr), None);
-        assert_eq!(c.probe::<false>(pair ^ (1 << 63), NONE, addr), None);
-        assert_eq!(c.probe::<false>(pair, 0, addr), None);
-        assert_eq!(Contexts::address(pair, 0), addr);
-        assert_eq!(c.probe::<true>(pair, 0, addr), Some(i as Id));
-        assert_eq!(c.probe::<true>(pair, 1, addr), None);
-        assert_eq!(c.probe::<true>(pair ^ 1, 0, addr), None);
-        // A substitution can displace an original, never authorize it.
-        let template = ContextRow {
-            pair,
-            instance: 0,
-            result: i as Id,
-        };
-        assert!(c.publish(template, addr, &mut b, &mut reserved).unwrap());
-        assert_eq!(c.probe::<false>(pair, NONE, addr), None);
-        assert_eq!(c.probe::<true>(pair, 0, addr), Some(i as Id));
-    }
-    drop(c);
-    b.release(reserved).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
-    let mut b = Budget::new();
-    let names = Names::new(&mut b).unwrap();
-    let mut levels = Levels::new(&mut b).unwrap();
-    let mut exprs = Expressions::default();
-    let prop = exprs
-        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
-        .unwrap();
-    let other = exprs
-        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
-        .unwrap();
-    let scope = super::Scope {
-        formation: None,
-        parameters: &[],
-        before: 0,
-        mode: Mode::Safe,
-        expression_end: exprs.len(),
-        level_end: levels.len(),
-    };
-    let env = Environment::default();
-    let stack = StackRange::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
-    k.init().unwrap();
-    let mut d = Dag::new(&mut k);
-    d.restore_graph().unwrap();
-    let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
-    let wrong = d.fresh(t).unwrap();
-    let pair = u64::from(prop.slot()) | (1 << 63);
-    let addr = Contexts::address(pair, NONE);
-    assert_eq!(
-        addr % CONTEXTS,
-        Contexts::address(u64::from(prop.slot()), NONE) % CONTEXTS
-    );
-    let row = ContextRow {
-        pair,
-        instance: NONE,
-        result: wrong,
-    };
-    d.h.contexts
-        .publish(row, addr, d.k.b, &mut d.reserved)
-        .unwrap();
-    d.conflict_work = CONTEXTS as u64 - 1;
-    assert_eq!(d.eval(prop, 0, NONE).unwrap(), t);
-    assert!(d.conflict_work >= CONTEXTS as u64);
-    assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
-    assert_eq!(d.cached(other, 0, NONE), Some(t));
-    assert_eq!(d.cached(other, 0, 0), None);
-    // The first use fills only the exact directory. A repeat can now
-    // serve the same source directly without losing collision protection.
-    let key = u64::from(other.slot());
-    let slot = Contexts::address(key, NONE);
-    assert_eq!(d.h.contexts.probe::<false>(key, NONE, slot), None);
-    let before = (d.k.steps, d.reserved);
-    assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
-    assert_eq!((d.k.steps, d.reserved), before);
-    assert_eq!(d.h.contexts.probe::<false>(key, NONE, slot), Some(t));
-    assert_eq!(d.cached(other, 0, NONE), Some(t));
-    assert!(d.finish(Ok(()), 0).unwrap());
-    d.restore_graph().unwrap();
-    assert_eq!(d.conflict_work, 0);
-    assert_eq!(d.eval(prop, 0, NONE).unwrap(), t);
-    assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

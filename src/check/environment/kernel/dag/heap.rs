@@ -58,9 +58,9 @@ pub(super) struct Heap {
     // available for replay. Discard the suffix at the first changed domain.
     pub(super) locals: Vec<Id>,
     index: Directory,
-    pub(super) contexts: Contexts,
     pub(super) code: Vec<u32>,
-    pub(super) source: Exact,
+    // Source expression, captured bindings, and universe instance.
+    pub(super) source: Map<(u32, u32, u32), Id>,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
 
@@ -1007,23 +1007,6 @@ impl Dag<'_, '_, '_, '_> {
         }
         Ok(row)
     }
-
-    #[cfg(test)]
-    pub(super) fn cached(&self, e: ExprId, env: u32, li: u32) -> Option<Id> {
-        match self.h.source.dag_source(e.slot(), env, li) {
-            MemoProbe::Hit(id) => Some(id),
-            _ => None,
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn save(&mut self, e: ExprId, env: u32, li: u32, x: Id) -> R<()> {
-        let MemoProbe::Miss(v) = self.h.source.dag_source(e.slot(), env, li) else {
-            return no();
-        };
-        self.h
-            .source
-            .insert_probed(x, v, self.k.b, &mut self.reserved)
-    }
 }
 
 #[cfg(test)]
@@ -1558,11 +1541,13 @@ mod tests {
             assert_ne!(lam, d.mk(Node::Lam(t, Scope { env: right, ..s })).unwrap());
             assert_ne!(lam, d.mk(Node::Lam(t, Scope { li: 0, ..s })).unwrap());
             assert_ne!(lam, d.mk(Node::Pi(t, s)).unwrap());
-            d.save(body, left, NONE, a).unwrap();
-            d.save(body, right, NONE, b).unwrap();
-            assert_eq!(d.cached(body, left, 0), None);
-            assert_eq!(d.cached(body, left, NONE), Some(a));
-            assert_eq!(d.cached(body, right, NONE), Some(b));
+            let key = |env| (body.slot(), env, NONE);
+            for (env, id) in [(left, a), (right, b)] {
+                map_put(d.k.b, &mut d.reserved, &mut d.h.source, key(env), id).unwrap();
+            }
+            assert!(!d.h.source.contains_key(&(body.slot(), left, 0)));
+            assert_eq!(d.h.source[&key(left)], a);
+            assert_eq!(d.h.source[&key(right)], b);
         });
     }
 }

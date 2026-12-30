@@ -42,42 +42,9 @@ use table::*;
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<GraphHasher>>;
 
-const LOSSY_START: usize = 1 << 4;
-/// Large source tables double at three-quarter load.
-const MEMO_DENSE: usize = 1 << 21;
 enum Probe {
     Found(u32),
     Vacant(usize),
-}
-/// The open-addressed directory holds a high hash fragment above the
-/// low bits that index dense immutable keys. The fill threshold leaves
-/// at least one index unused, so NONE can never identify a published
-/// entry. A hit requires either the full stored key or the same source,
-/// instance and exact values at every binding that source reads.
-#[derive(Default)]
-struct Exact {
-    slots: Column<'static, u32>,
-    entries: Column<'static, ContextRow>,
-}
-// Both source caches store exactly the expression and its captured
-// environment, the universe instance and the resulting graph identity.
-// The directory can recover each hash from these fields during growth.
-#[derive(Clone, Copy)]
-struct ContextRow {
-    pair: u64,
-    instance: u32,
-    result: u32,
-}
-/// A source hit always names a published value. A miss owns its
-/// encoded key until the caller can publish the completed evaluation.
-enum MemoProbe {
-    Hit(u32),
-    Miss(MemoVacancy),
-}
-struct MemoVacancy {
-    size: usize,
-    index: usize,
-    key: [u32; 4],
 }
 const NONE: u32 = u32::MAX;
 /// Stack capacity, not a semantic arity bound. Wider instances must not
@@ -898,8 +865,8 @@ crate::resource::charged::charged! {
     ((u32, u32), LevelId) => 12,
     ((u32, u32), (u32, u32)) => 16,
     ((u32, u32), u32) => 12,
+    ((u32, u32, u32), u32) => 16,
     CInfo => 60,
-    ContextRow => 16,
 }
 
 #[cfg(test)]

@@ -564,9 +564,8 @@ fn a_dropped_template_argument_still_needs_its_original_judgment() {
         assert_eq!(d.eval(good, env, 0).unwrap(), captured);
         assert_eq!(d.eval(bad, env, 0).unwrap(), captured);
         for arg in [valid, invalid] {
-            let key = u64::from(arg.slot());
-            let address = Contexts::address(key, 0);
-            assert_eq!(d.h.contexts.probe::<true>(key, 0, address), None);
+            assert!(!d.h.source.contains_key(&(arg.slot(), 0, 0)));
+            assert!(!d.h.source.contains_key(&(arg.slot(), 0, NONE)));
         }
 
         // Both originals reduce to the same value. Even a provisional
@@ -2027,21 +2026,21 @@ fn signature_identity_preserves_the_universe_arguments_on_the_constant() {
 }
 
 #[test]
-fn a_protected_hit_does_not_allocate_a_direct_table() {
+fn a_source_hit_needs_no_more_storage() {
     let mut case = Example::new();
     let prop = case.push(Sort(LevelId::ZERO));
     case.run(|d| {
-        d.conflict_work = CONTEXTS as u64;
         let sort = d.eval(prop, 0, NONE).unwrap();
         let reserved = d.reserved;
         assert_eq!(d.eval(prop, 0, NONE).unwrap(), sort);
-        assert!(d.h.contexts.rows.is_empty());
+        assert_eq!(d.eval(prop, 0, 0).unwrap(), sort);
+        assert_eq!(d.h.source.len(), 1);
         assert_eq!(d.reserved, reserved);
     });
 }
 
 #[test]
-fn protected_beta_never_discharges_a_discarded_source_argument() {
+fn template_beta_never_discharges_a_discarded_source_argument() {
     let mut case = Example::new();
     let prop = case.push(Sort(LevelId::ZERO));
     let outer = case.push(Bound(1));
@@ -2051,17 +2050,12 @@ fn protected_beta_never_discharges_a_discarded_source_argument() {
     case.run(|d| {
         let sort = d.eval(prop, 0, NONE).unwrap();
         let [p, q] = [(); 2].map(|_| d.fresh(sort).unwrap());
-        for (x, protected) in [(p, true), (q, false)] {
+        for x in [p, q] {
             let env = d.push(0, x).unwrap();
-            d.conflict_work = if protected { CONTEXTS as u64 } else { 0 };
-            // Repeat so the protected template gets a direct slot.
-            for _ in 0..2 {
-                assert_eq!(d.eval(bad, env, 0).unwrap(), x);
-            }
+            assert_eq!(d.eval(bad, env, 0).unwrap(), x);
             assert!(d.finish(Ok(()), 0).unwrap());
             d.restore_graph().unwrap();
-            for protect in [protected, !protected, protected] {
-                d.conflict_work = if protect { CONTEXTS as u64 } else { 0 };
+            for _ in 0..2 {
                 let original = d.eval(bad, env, NONE).unwrap();
                 let (head, args) = d.parts(original);
                 assert!(matches!(d.node(head), Node::Lam(..)));
@@ -2081,26 +2075,18 @@ fn protected_beta_never_discharges_a_discarded_source_argument() {
 }
 
 #[test]
-fn protected_calls_keep_colliding_shared_dags_bounded_after_interruption() {
+fn shared_calls_stay_bounded_after_interruption() {
     let mut case = Example::new();
     let prop = case.push(Sort(LevelId::ZERO));
     let x = case.push(Bound(0));
     let f = case.push(Bound(1));
-    let pad = |case: &mut Example| {
-        while !case.exprs.len().is_multiple_of(LOSSY_START) {
-            case.push(Bound(0));
-        }
-    };
-    // Every app visited by the evaluator has the same two live bindings
-    // and the same bucket. The middle argument would evict the first
-    // just before the last one reads it. The tree has > 2^24 leaves.
-    pad(&mut case);
+    // The expanded tree has over 2^24 leaves. Each level references
+    // the same shared child twice, with an unrelated argument between.
     let middle = case.push(App(f, x));
     let mut root = x;
     for _ in 0..24 {
         let first = case.push(App(f, root));
         let second = case.push(App(first, middle));
-        pad(&mut case);
         root = case.push(App(second, root));
     }
     case.run(|d| {
@@ -2108,7 +2094,6 @@ fn protected_calls_keep_colliding_shared_dags_bounded_after_interruption() {
         let g = d.fresh(sort).unwrap();
         let env = d.push(0, g).unwrap();
         let env = d.push(env, sort).unwrap();
-        d.conflict_work = CONTEXTS as u64;
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 40);
         let stopped = d.eval(root, env, NONE);
@@ -2362,26 +2347,7 @@ fn signature_identity_checks_the_entire_committed_universe_list() {
     }
 }
 #[test]
-fn protected_filter_is_optional_when_either_budget_is_short() {
-    let mut c = Contexts::default();
-    let mut b = Budget::new();
-    let mut reserved = 0;
-    let block = b.remaining_storage() - Contexts::BYTES + 1;
-    b.reserve(block).unwrap();
-    let first = b.snapshot();
-    assert!(!c.first_protected(0, &mut b, &mut reserved).unwrap());
-    assert_eq!(b.snapshot().work_charged, first.work_charged);
-    assert_eq!(b.snapshot().live_capacity_bytes, first.live_capacity_bytes);
-    b.release(block).unwrap();
-    b.charge_work(b.remaining_work() - Contexts::WORDS as u64 + 1)
-        .unwrap();
-    assert!(!c.first_protected(0, &mut b, &mut reserved).unwrap());
-    assert_eq!(reserved, 0);
-    assert!(c.protected.is_empty());
-}
-
-#[test]
-fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
+fn interrupted_evaluation_publishes_no_result() {
     let mut case = Example::new();
     let prop = case.push(Sort(LevelId::ZERO));
     let x = case.push(Bound(0));
@@ -2393,74 +2359,23 @@ fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
         let parent = d.push(0, g).unwrap();
         let env = d.push(parent, ty).unwrap();
         let before = d.reserved;
-        d.conflict_work = CONTEXTS as u64;
         let bounds = d.k.limit;
         d.k.limit_total(d.k.steps);
         assert!(matches!(d.eval(app, env, NONE), Err(KErr::Abort)));
         d.k.restore_limit(bounds);
         assert_eq!(d.k.depth, 0);
-        assert_eq!(d.reserved - before, Contexts::BYTES);
-        assert_eq!(d.cached(app, env, NONE), None);
+        assert_eq!(d.reserved, before);
+        assert!(!d.h.source.contains_key(&(app.slot(), env, NONE)));
         // A failed first visit cannot authorize a cache hit. Retry
         // the original evaluation within this graph.
-        d.conflict_work = CONTEXTS as u64;
         let id = d.eval(app, env, NONE).unwrap();
-        assert_eq!(d.cached(app, env, NONE), Some(id));
+        assert_eq!(d.h.source[&(app.slot(), env, NONE)], id);
         assert_eq!(id, d.apps(g, &[ty]).unwrap());
         let parked = d.reserved;
         let live = d.k.b.snapshot().live_capacity_bytes;
         assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live - parked);
         assert_eq!(d.k.graph.dag.reserved, 0);
-    });
-}
-
-#[test]
-fn protected_bits_survive_direct_growth_and_graph_ownership_transfer() {
-    with_empty(|d| {
-        d.k.levels.start_graph().unwrap();
-        d.restore_graph().unwrap();
-        let mut owner = Retention::default();
-        let bucket = CONTEXTS - 1;
-        let before = d.k.b.snapshot();
-        assert!(
-            d.h.contexts
-                .first_protected(bucket, d.k.b, &mut d.reserved)
-                .unwrap()
-        );
-        let after = d.k.b.snapshot();
-        assert_eq!(
-            after.work_charged - before.work_charged,
-            Contexts::WORDS as u64
-        );
-        assert_eq!(
-            after.live_capacity_bytes - before.live_capacity_bytes,
-            Contexts::BYTES
-        );
-        d.h.contexts.grow(d.k.b, &mut d.reserved).unwrap();
-        d.h.contexts.grow(d.k.b, &mut d.reserved).unwrap();
-        let saved = d.reserved;
-        assert!(d.finish(Ok(()), 0).unwrap());
-        owner.capture(d.k).unwrap();
-        d.k.levels.end_graph(d.k.b).unwrap();
-        owner.publish();
-        d.k.levels.start_graph().unwrap();
-        assert!(owner.restore(d.k).unwrap());
-        d.restore_graph().unwrap();
-        assert!(
-            !d.h.contexts
-                .first_protected(bucket + CONTEXTS, d.k.b, &mut d.reserved)
-                .unwrap()
-        );
-        assert!(
-            d.h.contexts
-                .first_protected(bucket - 1, d.k.b, &mut d.reserved)
-                .unwrap()
-        );
-        assert_eq!(d.reserved, saved);
-        assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
-        owner.retire(d.k.b).unwrap();
-        d.k.levels.end_graph(d.k.b).unwrap();
     });
 }
 
@@ -2692,19 +2607,16 @@ fn every_reopened_body_starts_at_its_own_source_frontier() {
         };
         let call = d.body(scope, sort).unwrap();
         let saved = d.source_end;
-        for protect in [0, CONTEXTS as u64] {
-            d.conflict_work = protect;
-            // The children are still in range. Neither a warm context
-            // nor a visible head may stand in for this root check.
-            d.source_end = body.slot() as usize;
-            assert!(matches!(d.body(scope, sort), Err(KErr::Unsupported)));
-            assert!(matches!(d.eval(body, 0, NONE), Err(KErr::Unsupported)));
-            d.source_end += 1;
-            assert_eq!(d.body(scope, sort).unwrap(), call);
-            assert!(matches!(d.eval(lam, 0, NONE), Err(KErr::Unsupported)));
-            d.source_end = saved;
-            assert_eq!(d.eval(lam, 0, NONE).unwrap(), fun);
-        }
+        // The children are still in range. Neither a warm context
+        // nor a visible head may stand in for this root check.
+        d.source_end = body.slot() as usize;
+        assert!(matches!(d.body(scope, sort), Err(KErr::Unsupported)));
+        assert!(matches!(d.eval(body, 0, NONE), Err(KErr::Unsupported)));
+        d.source_end += 1;
+        assert_eq!(d.body(scope, sort).unwrap(), call);
+        assert!(matches!(d.eval(lam, 0, NONE), Err(KErr::Unsupported)));
+        d.source_end = saved;
+        assert_eq!(d.eval(lam, 0, NONE).unwrap(), fun);
     });
 }
 

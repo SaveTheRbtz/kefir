@@ -305,7 +305,6 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         for required in [
             "committed_producers",
             "retained_graph",
-            "evaluation_memo",
             "independent_sources",
             "interned_graph_nodes",
             "const_by_canon",
@@ -1039,7 +1038,7 @@ fn a_compact_proof_can_expose_a_second_premise_during_inference() {
     // Each let reuses f^n #0 with a different binding. The syntax is
     // linear, but the number of distinct applications is quadratic.
     let mut file = fixture_file("compact-premises");
-    for (n, bad) in [(8, false), (384, false), (384, true)] {
+    for (n, bad) in [(8, false), (448, false), (448, true)] {
         let mut data = proposition_and_proof();
         let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
         for (i, s) in [(3, "f"), (4, "cases"), (5, "proof")] {

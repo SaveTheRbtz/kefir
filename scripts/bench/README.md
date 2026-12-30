@@ -601,9 +601,9 @@ successful checks.
 
 ### Follow-up on table growth
 
-The [source index](../../src/check/environment/kernel/table.rs) now
-grows independently of its entries. It can replace hints once the graph
-outgrows the cache allowance. Keys still require an exact match.
+Each graph has one [source index](../../src/check/environment/kernel/dag.rs).
+It maps an expression, its captured bindings and its universe instance
+to a value ID. Growth charges both tables until the old allocation is freed.
 [Private columns](../../src/syntax/column.rs) start as ordinary vectors.
 On Linux and 64-bit Windows they move to stable storage when they grow
 past 64 KiB. Published syntax always has a stable address.
