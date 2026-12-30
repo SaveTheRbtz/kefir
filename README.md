@@ -19,11 +19,15 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `95797f2`
 | Arena | 514/514 | **25.2 ± 1.7** | 1,165.8 ± 7.7 | 31.87 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **24.3 ± 1.0** | 1,111.1 ± 29.3 | 33.04 |
 | Navier–Stokes | 1/1 | **24.2 ± 9.9** | 1,011.0 ± 239.7 | 24.59 |
+| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **19.5** | 790.1 | 22.35 |
 | [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **15.6** | 553.9 | 21.81 |
 | [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **14.0** | 665.0 | 23.09 |
 | [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **13.4 ± 0.3** | 657.0 ± 15.7 | 24.03 |
 | [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **12.5 ± 0.2** | 569.2 ± 2.2 | 19.95 |
+| [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **10.0** | 500.1 | 13.28 |
+| [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **9.7** | 520.1 | 18.95 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.7** | 436.8 | 15.44 |
+| [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **8.0** | 433.2 | 8.64 |
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **4.5** | 252.4 | 7.29 |
 | [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **4.1** | 210.1 | 8.05 |
 
