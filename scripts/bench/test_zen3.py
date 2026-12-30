@@ -33,7 +33,7 @@ class Publish(unittest.TestCase):
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
     def test_cannot_drop_a_project_root(self):
-        for name in ("lean4lean-2", "formal-eth"):
+        for name in ("lean4lean-2", "formal-eth", "02-SharpMordellConjectureProved"):
             data = deepcopy(self.data)
             for row in data["runs"]:
                 row.get("members", {}).pop(name, None)

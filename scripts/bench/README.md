@@ -314,7 +314,7 @@ multi-export projects.
 ### Coverage
 
 Arena, formal-math, Navier–Stokes and both short GRH variants have four
-passes each. Other rows have one. The remaining projects are running.
+passes each. Other rows have one. Fermat and full GRH are pending.
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
