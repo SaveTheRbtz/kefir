@@ -12,10 +12,10 @@ class MathInventory(unittest.TestCase):
         self.jobs = math_cases.names(self.directory / "jobs.csv")
 
     def test_solution_roots(self):
-        self.assertEqual(len(self.jobs), 474)
-        self.assertEqual(len({j["solution_module"] for j in self.jobs.values()}), 466)
+        self.assertEqual(len(self.jobs), 505)
+        self.assertEqual(len({j["solution_module"] for j in self.jobs.values()}), 497)
         targets = [t for j in self.jobs.values() for t in j["targets"].split()]
-        self.assertEqual((len(targets), len(set(targets))), (649, 648))
+        self.assertEqual((len(targets), len(set(targets))), (688, 687))
         self.assertIn("OAI.elementaryPositivityWitness", targets)
         self.assertEqual(self.jobs["HodgeConjectureCMAbelianVarieties"]["config"],
                          "ComparatorChallenges/HodgeConjectureCMAbelianVarieties/main.json")
@@ -29,7 +29,7 @@ class MathInventory(unittest.TestCase):
 
     def test_prepared_solutions(self):
         pinned = json.loads((self.directory / "published.json").read_bytes())
-        self.assertEqual(len(pinned), 38)
+        self.assertEqual(len(pinned), 28)
         self.assertEqual(len({p["sha256"] for p in pinned.values()}), len(pinned))
         self.assertTrue(pinned.keys() <= self.jobs.keys())
         for name, spec in pinned.items():

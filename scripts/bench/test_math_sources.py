@@ -217,8 +217,8 @@ class Sources(unittest.TestCase):
         catalog = Path(__file__).parent / "windows"
         jobs = math_cases.names(catalog / "jobs.csv")
         library = math_cases.library_jobs(catalog / "library-roots.txt")
-        self.assertEqual(len(library), 941)
-        self.assertEqual(len({j["solution_module"] for j in (jobs | library).values()}), 1407)
+        self.assertEqual(len(library), 3031)
+        self.assertEqual(len({j["solution_module"] for j in (jobs | library).values()}), 3528)
         published = json.loads((catalog / "published.json").read_bytes())
         with (TemporaryDirectory() as tmp,
               patch.object(suite, "HERE", Path(tmp)),
@@ -233,7 +233,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(generate.call_args.args[0], jobs | library)
         unmeasured = generate.call_args.args[0].keys() - generate.call_args.kwargs["checks"].keys()
         self.assertEqual(unmeasured, published.keys() | library.keys())
-        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured if n in jobs}), 34)
+        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured if n in jobs}), 24)
 
     def test_windows_aintlib_checkout_keeps_the_pin_and_checks_the_filtered_tree(self):
         marker = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t2026-07-16T07:39:08Z\0"
@@ -315,6 +315,18 @@ class Sources(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no artifact for OAI.C1"):
                 work.build_imports("OAI.C5", graph, 4, None)
             self.assertFalse(work.compiled)
+
+    def test_generated_certificate_is_a_build_dependency(self):
+        name = "OAI.Geometry.PlaneColoring.Band.CertificateData"
+        row = {"errors": [], "result": {"imports": [{"module": name}]}}
+        w = SimpleNamespace(run=Mock(return_value=json.dumps({"imports": [row]})),
+                            project=Path("."), bin=Path("."))
+        graph, extra = modules.parse_graph(w, {"OAI.Proof"})
+        w.run.assert_called_once()
+        self.assertEqual(graph, {"OAI.Proof": set()})
+        self.assertEqual(extra, {"OAI.Proof": {name}})
+        jobs = {"proof": {"solution_module": "OAI.Proof"}}
+        self.assertEqual(modules.schedule(jobs, graph, extra, mathlib_only=True), [])
 
     def test_transitive_lifetimes_and_external_packages(self):
         # One module has two named jobs. A second imports it through a helper.

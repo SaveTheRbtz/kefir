@@ -16,6 +16,12 @@ LOCAL = {"OAI", "ComparatorChallenges", "HodgeConjecture"}
 BASE = {"Init", "Lean", "Std", "Lake", "Mathlib", "Aesop", "Batteries", "Qq",
         "ProofWidgets", "Cli", "ImportGraph", "LeanSearchClient", "Plausible"}
 HODGE = Path("ComparatorChallenges/HodgeConjectureCMAbelianVarieties")
+# Lake generates these imports under .lake/build. Leave their construction
+# to the full project build and keep them out of the checkout inventory.
+GENERATED = {"OAI.Geometry.PlaneColoring." + name for name in (
+    "Band.CertificateData", "Parity.Verified.Jobs", "Pipes.CertRaw.Jobs",
+    "Sixfold.Cut.Jobs", "Sixfold.TileVerified.Jobs",
+)}
 
 
 def local_path(name):
@@ -49,7 +55,9 @@ def parse_graph(w, roots, progress=None):
                 for imp in row["result"]["imports"]:
                     mod = re.sub(r"«([\w'-]+)»", r"\1", imp["module"])
                     prefix = mod.split(".", 1)[0]
-                    if prefix in LOCAL:
+                    if mod in GENERATED:
+                        extra[name].add(mod)
+                    elif prefix in LOCAL:
                         deps.add(mod)
                         next_names.add(mod)
                     elif prefix not in BASE:

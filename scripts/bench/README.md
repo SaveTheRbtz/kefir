@@ -411,19 +411,25 @@ so Lean could parse it. Alpoge comprises 56
 [published solution exports](windows/mit-solutions.csv), including SharpMordell.
 
 The [OpenAI/math catalog](windows/jobs.csv) at
-[`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean)
-maps 474 configurations to 466 solution modules. Including
-[941 additional roots](windows/library-roots.txt), 144 groups of imports
-cover all 256,342 proof modules. Check the [published subset](windows/published.json)
-separately. To reproduce the groups, export the Beal and Fermat solutions
-individually. Sort the remaining modules with no importers by name. Export
-each `ComparatorChallenges` root separately. Pack consecutive OAI roots
-until adding the next would exceed 2,000 distinct local modules including
-imports. A larger root keeps its whole dependency closure.
+[`a2bbc6f`](https://github.com/openai/math/tree/a2bbc6fd79ca59f967fa6599169d1e688ca75185/lean)
+maps 505 configurations to 497 solution modules. Together with
+[3,031 additional roots](windows/library-roots.txt) they reach 349,578
+tracked proof modules. Lake generates five further imports during
+[PlaneColoring builds](https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/lean/scripts/plane-coloring/README.md).
+Use the upstream Unix build for those certificates. The
+[published subset](windows/published.json) omits ten solutions whose
+sources or imports changed since the previous pin.
 
-[TauCeti](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa)
-has 20,779 roots under `TauCeti` with no local importers. Export them
-together in name order to cover all 100,237 library modules.
+The [OpenAI/math benchmark sample](windows/math-sample.csv) groups 85 roots
+into 20 exports. They reach 8,782 local modules, including 45 of the 497
+solution modules. Export each group together in file order. The sample
+retains 19 exports whose source closures and dependency versions stayed
+the same and adds `NavierStokesViscosityPreparation`.
+
+[TauCeti](https://github.com/TauCetiProject/TauCeti/tree/16d634309de641b138e0d1edf56c20e1435d608a)
+has 112,810 tracked library modules and 22,429 roots with no local importers.
+The benchmark sample combines `TauCeti.Algebra.Star.Jordan.Matrix` and
+`TauCeti.KnotTheory.TorusKnot` in one export covering 1,615 local modules.
 
 ### Earlier resource declines
 

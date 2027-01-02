@@ -14,7 +14,7 @@ from math_cases import REVISION
 
 # SHA-256 over paths and file digests, including the Lean toolchain and Lake lockfile.
 # A metadata-only copy can reproduce the catalog without the rest of the checkout.
-METADATA = "1d67245a53cc04f2a76056a60d05b7a8dceeedf53bca519669fe8d5815f4d83f"
+METADATA = "fbdaf3906f25d6f9346ba492c5f67c1135c06c6a5e04cefc76d7356a8a310345"
 
 
 def catalog(root):

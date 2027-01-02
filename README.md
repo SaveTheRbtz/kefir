@@ -41,8 +41,9 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 
 We trained PGO on Arena and all other rows except Alpoge. We timed
 four passes per row and one for Alpoge. Times include dependencies.
-See [coverage](scripts/bench/README.md#coverage) for the selected project
-roots, OpenAI/math and TauCeti, and [earlier results](scripts/bench/README.md#earlier-resource-declines)
+[Coverage](scripts/bench/README.md#coverage) lists the project roots and the
+new samples for [OpenAI/math](scripts/bench/windows/math-sample.csv)
+and TauCeti. See [earlier results](scripts/bench/README.md#earlier-resource-declines)
 for Fermat and full GRH.
 
 Acceptance is relative to the axioms the report lists. It does not establish that

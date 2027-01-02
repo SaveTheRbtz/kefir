@@ -25,12 +25,12 @@ import zipfile
 
 from math_cases import EXPORTER as EXPORT, LEAN, MATHLIB, REVISION as MATH
 
-ROOT = Path(r"D:\kfm-0364")
-TREE = "0560a05364b949b9d32fcb12118f5e3b1bc65d61"
+ROOT = Path(r"D:\kfm-a2bb")
+TREE = "76dba9003a195a4d9ccd89e84205f6454a127250"
 TOOL = "lean-4.34.1-windows"
 ARCHIVE = "457698d4e2132243e899ff32178d7ae63c16431d09ed9ad524d859c3581992af"
 FILES = {
-    "lakefile.lean": "94ba68e133812a2dd4cc0efe5b2fecdf0cdb608e5220ded266b8c2d875857400",
+    "lakefile.lean": "78caad7745e4bc9ef2ceae2491e8f27004e7c344ab111b210dc0297f7a9956cb",
     "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
     "lake-manifest.json": "b0848e3682e0e50761a717d4ea92a40321db8d695a22d3790b3e8b8b13814168",
 }
@@ -194,7 +194,7 @@ class Workspace:
         for name, expected in FILES.items():
             data = (self.project / name).read_bytes().replace(b"\r\n", b"\n")
             check(hashlib.sha256(data).hexdigest() == expected, f"wrong {name}")
-        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == 474,
+        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == 505,
               "incomplete challenge checkout")
 
     def install(self):

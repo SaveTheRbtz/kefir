@@ -29,7 +29,7 @@ class Publish(unittest.TestCase):
 
     def test_inventory_retains_all_repositories(self):
         self.assertEqual({k: len(v) for k, v in zen3.inventory().items() if k != "library"},
-                         {"arena": 1, "math": 474, "formal": 10, "ns": 1, "grh": 1,
+                         {"arena": 1, "math": 505, "formal": 10, "ns": 1, "grh": 1,
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
     def test_pgo_covers_the_pinned_short_workloads(self):

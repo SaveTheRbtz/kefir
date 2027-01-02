@@ -6,12 +6,12 @@ import json
 from pathlib import Path
 import re
 
-REVISION = "0364b3e06d1c3b91010358658966a9ae79491f15"
+REVISION = "a2bbc6fd79ca59f967fa6599169d1e688ca75185"
 EXPORTER = "076e8e57707e813375e8f9da8bf989799ace9680"
 LEAN = "5045d0056413266e57c625dcd7c365b10e377c52"
 MATHLIB = "d13f23b723b8a846827a245b89c10fc7d3f11612"
-JOBS = "f8af168c157bebc2a9cac4bb0392fe23ace8cdbc0105fd048b26fc8509636cd1"
-ROOTS = "396d37aeeb025849eec0f9b95469c0318ce201efb0816b49ef1d00c4b03a5fe8"
+JOBS = "3bb6de8809e707c712ed6f10fa320ae4c22ef75f1de958a91fc5874049fbc621"
+ROOTS = "8651d0d2a84b35a0b83115828a4c29967fa2de6ec53ecec89e04aa988846fc78"
 
 
 def library_jobs(path=Path(__file__).with_name("library-roots.txt")):
