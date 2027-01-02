@@ -11,25 +11,12 @@ inductive types and their recursors from the declarations.
 
 ## Zen 3 refresh
 
-Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `37c0613`
+Ryzen 9 5900X · Windows · 80 GiB limit · PGO + fat LTO · `37c0613`
 
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 517/517 | **16.4 ± 0.8** | 1,021.0 ± 8.4 | 7.23 |
-| Navier–Stokes | 1/1 | **21.3 ± 10.4** | 924.7 ± 273.4 | 4.38 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **19.8 ± 1.0** | 1,073.4 ± 3.6 | 6.11 |
-| [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **17.1 ± 0.1** | 530.4 ± 4.1 | 3.94 |
-| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **16.9 ± 1.2** | 791.2 ± 41.9 | 4.93 |
-| [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **12.1 ± 1.3** | 429.4 ± 18.2 | 4.47 |
-| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **10.9 ± 0.7** | 648.2 ± 25.6 | 4.68 |
-| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **10.4 ± 1.4** | 574.8 ± 35.5 | 3.49 |
-| [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.6 ± 0.4** | 734.1 ± 0.7 | 3.51 |
-| [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.9 ± 0.1** | 568.0 ± 9.5 | 4.40 |
-| [DeepMind Formal Papers (two PaperLib roots)](https://github.com/google-deepmind/formal-papers/tree/8391c739c56881e15eedc60678b787bd7d558f9f) | 1/1 | **8.2 ± 0.2** | 407.9 ± 4.4 | 3.17 |
-| [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.0 ± 0.3** | 394.8 ± 14.3 | 5.09 |
-| [PFR](https://github.com/teorth/pfr/tree/8435cbc9043f6aab54d58573b3e816e6e184f916) | 2/2 | **7.2 ± 0.2** | 398.8 ± 1.3 | 3.46 |
-| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **3.93 ± 0.04** | 227.9 ± 1.8 | 3.40 |
-| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **3.7 ± 0.2** | 201.5 ± 5.6 | 3.63 |
+| Arena | 517/517 | **16.1 ± 1.5** | 1,012.1 ± 7.6 | 7.33 |
+| [TauCeti (two roots)](https://github.com/TauCetiProject/TauCeti/tree/16d634309de641b138e0d1edf56c20e1435d608a) | 1/1 | **10.3 ± 0.1** | 530.4 ± 2.1 | 3.24 |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
@@ -40,8 +27,10 @@ four passes per row. We retrained PGO on the
 the [previous project exports](https://github.com/SaveTheRbtz/kefir/blob/37c06131003556d56aadef22e064ecf2d52e7a17/scripts/bench/windows/projects.csv),
 TauCeti at [`5913d8b`](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa),
 formal-math, Navier–Stokes and both short GRH variants.
-Timed project links identify the refreshed revisions. The previous sweep
-follows while the remaining checks finish.
+Timed project links identify the refreshed revisions. The
+[96 GiB results](https://github.com/SaveTheRbtz/kefir/blob/ad1e822/README.md#zen-3-refresh)
+are separate. Full Fermat and GRH are deferred. The earlier sweep
+follows while the 80 GiB checks finish.
 
 <!-- zen3:start -->
 ## Zen 3 benchmarks
