@@ -170,7 +170,7 @@
     "src/check/environment/validation/inductives/fieldless.rs": "97537950460fa7fc198efba88c2aaaafb3faf253837182f6ef31903d79aaf735",
     "src/check/environment/validation/inductives/fieldless/families.rs": "cddb52521b1c8010e7e571e3f750a9669cd84a2d87f2c60dff2491ae1dd95111",
     "src/check/environment/validation/inductives/fieldless/memo.rs": "cc17bca445c42407a1a308b9dfef4fea6fd52c8801762a7131aa7bc92135fb46",
-    "src/check/environment/validation/inductives/fieldless/mutual.rs": "971f97a77e363037fee5c232e7e38a981909a7ae387eaa00b106ad73e6e02fc7",
+    "src/check/environment/validation/inductives/fieldless/mutual.rs": "0292b45d582dde7b43f25898df7f8340e6191e9b100e013ca9a914ef7499cd54",
     "src/check/environment/validation/inductives/fieldless/nested.rs": "6286788aad3b69f73e92dfe498f9a834e1cf2cc9ea04edb3ea0c52edec31c7e6",
     "src/check/environment/validation/inductives/fieldless/nested/publication.rs": "c10ae504f3491a5a78e11d655bc366cbab81efb9057a868314a7b4e4ed0e359d",
     "src/check/environment/validation/inductives/fieldless/nested/queue.rs": "4a1505a1d752768f54105e04d01a2a546edf6c0d51fe14dac532a31a8307fc2c",
@@ -277,7 +277,7 @@
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
     "tests/recursor_fields.rs": "f052304d1081d6744b76a89f120b04f6ae5d1244ff77b1648797f4534727bb21",
     "tests/recursor_universes.ndjson": "961a796b1b6a7a5faff51e0d108acfcae808a4868212e255d379d6e09eb0dd9c",
-    "tests/renovation.rs": "1662c4bad82438c3dad3c5e490f4d6f88930762e620db2b68cbcde72961515c2",
+    "tests/renovation.rs": "39a398ce0241e3609feba2ee13d351ac749fb91e831dfe46d7a5ed838889ea3c",
     "tests/reporting.rs": "9e17893eeadbac4a0176e30b7773a446a057d5e1295672cd13b58edfe3b90d67",
     "tests/unsafe_candidate.rs": "64e8d810562ab67c84f2bf964ddc455fcf97773b2d1c3ed539f260436f47c388",
     "tests/value_graph.rs": "c4042334d33d83935094631cde4d7208ea8d69342d6aa7c728b93077c748d582"

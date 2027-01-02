@@ -153,7 +153,12 @@ impl Plan {
                     return Err(mismatch());
                 }
                 let all = list(request.names, family.all)?;
-                if all.len() != request.types.len() {
+                let recursor = &request.recursors[self.recursors[member] as usize];
+                // Every mutual recursor binds the whole block's minors, even
+                // when the export omits computation rules for small elimination.
+                if all.len() != request.types.len()
+                    || recursor.num_minors as usize != request.constructors.len()
+                {
                     if family.renovation.is_some() {
                         return Err(Stop::Judgment(Negative::RenovationInductiveMismatch));
                     }
@@ -164,7 +169,6 @@ impl Plan {
                         return Err(mismatch());
                     }
                 }
-                let recursor = &request.recursors[self.recursors[member] as usize];
                 if !parameters_equal(
                     work.names,
                     all,
@@ -172,7 +176,6 @@ impl Plan {
                     work.budget,
                 )? || recursor.num_params != first.num_params
                     || recursor.num_motives as usize != request.types.len()
-                    || recursor.num_minors as usize != request.constructors.len()
                     || recursor.k
                 {
                     return Err(mismatch());

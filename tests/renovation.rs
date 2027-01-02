@@ -115,6 +115,17 @@ fn mutual_members_agree_on_elimination() {
 }
 
 #[test]
+fn mutual_recursors_take_one_minor_per_constructor_in_the_whole_block() {
+    let rows = blocks(2);
+    check(&rows, Outcome::Accept);
+    for (member, count) in [(0, 0), (0, 2), (1, 1), (1, 4)] {
+        let mut bad = rows.clone();
+        last(&mut bad)["recs"][member]["numMinors"] = json!(count);
+        check(&bad, Outcome::Reject);
+    }
+}
+
+#[test]
 fn a_repair_still_checks_for_a_concrete_contradiction() {
     let rows: Vec<_> = include_str!("binder_value.ndjson")
         .lines()
