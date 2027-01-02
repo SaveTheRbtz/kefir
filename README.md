@@ -21,6 +21,8 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `37c0613`
 | [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **17.1 ± 0.1** | 530.4 ± 4.1 | 3.94 |
 | [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **16.9 ± 1.2** | 791.2 ± 41.9 | 4.93 |
 | [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **12.1 ± 1.3** | 429.4 ± 18.2 | 4.47 |
+| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **10.9 ± 0.7** | 648.2 ± 25.6 | 4.68 |
+| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **10.4 ± 1.4** | 574.8 ± 35.5 | 3.49 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.6 ± 0.4** | 734.1 ± 0.7 | 3.51 |
 | [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.9 ± 0.1** | 568.0 ± 9.5 | 4.40 |
 | [DeepMind Formal Papers (two PaperLib roots)](https://github.com/google-deepmind/formal-papers/tree/8391c739c56881e15eedc60678b787bd7d558f9f) | 1/1 | **8.2 ± 0.2** | 407.9 ± 4.4 | 3.17 |
