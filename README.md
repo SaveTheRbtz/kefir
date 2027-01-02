@@ -22,7 +22,9 @@ Ryzen 9 5900X · Windows · 80 GiB limit · PGO + fat LTO · `37c0613`
 | [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **15.9 ± 0.6** | 773.2 ± 28.0 | 4.99 |
 | [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **11.6 ± 0.9** | 427.2 ± 3.1 | 4.34 |
 | [TauCeti (two roots)](https://github.com/TauCetiProject/TauCeti/tree/16d634309de641b138e0d1edf56c20e1435d608a) | 1/1 | **10.3 ± 0.1** | 530.4 ± 2.1 | 3.24 |
+| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **10.3 ± 0.6** | 632.4 ± 14.2 | 4.54 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.7 ± 0.5** | 734.4 ± 1.9 | 3.73 |
+| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **9.2 ± 1.9** | 542.7 ± 59.6 | 3.57 |
 | [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.1 ± 0.2** | 556.4 ± 1.5 | 4.46 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **7.7 ± 0.1** | 393.2 ± 3.7 | 5.84 |
 | [DeepMind Formal Papers (two PaperLib roots)](https://github.com/google-deepmind/formal-papers/tree/8391c739c56881e15eedc60678b787bd7d558f9f) | 1/1 | **7.6 ± 0.2** | 395.9 ± 9.7 | 3.11 |
