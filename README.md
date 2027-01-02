@@ -21,6 +21,7 @@ Ryzen 9 5900X · Windows · 80 GiB limit · PGO + fat LTO · `37c0613`
 | [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **16.5 ± 0.4** | 531.2 ± 1.6 | 4.13 |
 | [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **15.9 ± 0.6** | 773.2 ± 28.0 | 4.99 |
 | [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **11.6 ± 0.9** | 427.2 ± 3.1 | 4.34 |
+| [Physlib](https://github.com/leanprover-community/physlib/tree/40ede53a10312581876a9ae88b357597a551e17a) | 1/1 | **10.8 ± 0.5** | 643.7 ± 8.0 | 4.89 |
 | [TauCeti (two roots)](https://github.com/TauCetiProject/TauCeti/tree/16d634309de641b138e0d1edf56c20e1435d608a) | 1/1 | **10.3 ± 0.1** | 530.4 ± 2.1 | 3.24 |
 | [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **10.3 ± 0.6** | 632.4 ± 14.2 | 4.54 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.7 ± 0.5** | 734.4 ± 1.9 | 3.73 |
