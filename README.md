@@ -16,7 +16,10 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `37c0613`
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 517/517 | **16.4 ± 0.8** | 1,021.0 ± 8.4 | 7.23 |
+| [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **12.1 ± 1.3** | 429.4 ± 18.2 | 4.47 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.6 ± 0.4** | 734.1 ± 0.7 | 3.51 |
+| [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.0 ± 0.3** | 394.8 ± 14.3 | 5.09 |
+| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **3.93 ± 0.04** | 227.9 ± 1.8 | 3.40 |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
