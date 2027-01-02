@@ -27,6 +27,7 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `37c0613`
 | [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.9 ± 0.1** | 568.0 ± 9.5 | 4.40 |
 | [DeepMind Formal Papers (two PaperLib roots)](https://github.com/google-deepmind/formal-papers/tree/8391c739c56881e15eedc60678b787bd7d558f9f) | 1/1 | **8.2 ± 0.2** | 407.9 ± 4.4 | 3.17 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.0 ± 0.3** | 394.8 ± 14.3 | 5.09 |
+| [PFR](https://github.com/teorth/pfr/tree/8435cbc9043f6aab54d58573b3e816e6e184f916) | 2/2 | **7.2 ± 0.2** | 398.8 ± 1.3 | 3.46 |
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **3.93 ± 0.04** | 227.9 ± 1.8 | 3.40 |
 | [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **3.7 ± 0.2** | 201.5 ± 5.6 | 3.63 |
 
@@ -34,7 +35,7 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 
 The [new measurements](scripts/bench/evidence/zen3-refresh.json) cover
-four timed passes per row. We retrained PGO on the
+four passes per row. We retrained PGO on the
 [517-case Arena](https://github.com/leanprover/lean-kernel-arena/actions/runs/53223709733),
 the [previous project exports](https://github.com/SaveTheRbtz/kefir/blob/37c06131003556d56aadef22e064ecf2d52e7a17/scripts/bench/windows/projects.csv),
 TauCeti at [`5913d8b`](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa),

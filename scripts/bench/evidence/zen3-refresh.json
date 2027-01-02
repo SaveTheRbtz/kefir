@@ -2864,6 +2864,314 @@
       "judgment_sha256": "7229b2b6c82441abc8a27c94f9ee6e18967ab8213627e4d1cc363539bbc176a5"
     },
     {
+      "utc": "2027-01-02T11:28:08.085409+00:00",
+      "seconds": 7.275367999973241,
+      "peak": 3637678080,
+      "sampled_peak": 3628945408,
+      "median": 2518106112.0,
+      "samples": 146,
+      "period": 0.05,
+      "max_gap": 0.08431050000945106,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 2
+      },
+      "report": {
+        "pfr": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "501916",
+          "accounting": {
+            "input_bytes": "3038181628",
+            "records": "53155805",
+            "work_charged": "10946882416",
+            "peak_live_capacity_bytes": "2266776516"
+          }
+        },
+        "pfr-statement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "383035",
+          "accounting": {
+            "input_bytes": "1802636314",
+            "records": "31316100",
+            "work_charged": "5659717392",
+            "peak_live_capacity_bytes": "1572919638"
+          }
+        }
+      },
+      "instructions": 399448837210,
+      "switches": 384733,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 133.96875,
+      "read_bytes": 4840817942,
+      "process_exit": 0,
+      "task": "pfr",
+      "group": "library",
+      "block": 0,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4840817942,
+      "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+      "members": {
+        "pfr": {
+          "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+          "size": 3038181628
+        },
+        "pfr-statement": {
+          "input": "8a917ba183db1a5fe912104333445fbb8d1c8db213b665ac3109387b978ea610",
+          "size": 1802636314
+        }
+      },
+      "report_sha256": "e6013e2d352dd5c18c907b94cb0fde78973c36ee7e3507bc6fac33c01c3953b0",
+      "judgment_sha256": "1ed26d25998a35a5109f26491fa62397820241ddd0722abab42e6746b7e63f3b"
+    },
+    {
+      "utc": "2027-01-02T11:28:15.422731+00:00",
+      "seconds": 7.142812400008552,
+      "peak": 3715317760,
+      "sampled_peak": 3671441408,
+      "median": 2594635776,
+      "samples": 143,
+      "period": 0.05,
+      "max_gap": 0.07837880001170561,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 2
+      },
+      "report": {
+        "pfr": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "501916",
+          "accounting": {
+            "input_bytes": "3038181628",
+            "records": "53155805",
+            "work_charged": "10972731299",
+            "peak_live_capacity_bytes": "2219442628"
+          }
+        },
+        "pfr-statement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "383035",
+          "accounting": {
+            "input_bytes": "1802636314",
+            "records": "31316100",
+            "work_charged": "5724260282",
+            "peak_live_capacity_bytes": "1607685138"
+          }
+        }
+      },
+      "instructions": 398328839247,
+      "switches": 360720,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 134.796875,
+      "read_bytes": 4840921369,
+      "process_exit": 0,
+      "task": "pfr",
+      "group": "library",
+      "block": 1,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4840817942,
+      "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+      "members": {
+        "pfr": {
+          "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+          "size": 3038181628
+        },
+        "pfr-statement": {
+          "input": "8a917ba183db1a5fe912104333445fbb8d1c8db213b665ac3109387b978ea610",
+          "size": 1802636314
+        }
+      },
+      "report_sha256": "c5cfe17c8f370276e5894d0d37cbffe6df33dd88e9143e77d8411faf32bc99b2",
+      "judgment_sha256": "1ed26d25998a35a5109f26491fa62397820241ddd0722abab42e6746b7e63f3b"
+    },
+    {
+      "utc": "2027-01-02T11:28:22.629097+00:00",
+      "seconds": 7.044004399969708,
+      "peak": 3699761152,
+      "sampled_peak": 3688075264,
+      "median": 2532913152,
+      "samples": 141,
+      "period": 0.05,
+      "max_gap": 0.06753360002767295,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 2
+      },
+      "report": {
+        "pfr": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "501916",
+          "accounting": {
+            "input_bytes": "3038181628",
+            "records": "53155805",
+            "work_charged": "10874586460",
+            "peak_live_capacity_bytes": "2277074648"
+          }
+        },
+        "pfr-statement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "383035",
+          "accounting": {
+            "input_bytes": "1802636314",
+            "records": "31316100",
+            "work_charged": "5728001160",
+            "peak_live_capacity_bytes": "1539169534"
+          }
+        }
+      },
+      "instructions": 397891469491,
+      "switches": 333115,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 129.921875,
+      "read_bytes": 4840921369,
+      "process_exit": 0,
+      "task": "pfr",
+      "group": "library",
+      "block": 2,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4840817942,
+      "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+      "members": {
+        "pfr": {
+          "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+          "size": 3038181628
+        },
+        "pfr-statement": {
+          "input": "8a917ba183db1a5fe912104333445fbb8d1c8db213b665ac3109387b978ea610",
+          "size": 1802636314
+        }
+      },
+      "report_sha256": "1141542766cc933c5db4a8d17bfc49866164cce191405dfab1146bb3adf43b8d",
+      "judgment_sha256": "1ed26d25998a35a5109f26491fa62397820241ddd0722abab42e6746b7e63f3b"
+    },
+    {
+      "utc": "2027-01-02T11:28:29.740110+00:00",
+      "seconds": 7.218231200007722,
+      "peak": 3687608320,
+      "sampled_peak": 3679621120,
+      "median": 2556796928,
+      "samples": 145,
+      "period": 0.05,
+      "max_gap": 0.07841499999631196,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 2
+      },
+      "report": {
+        "pfr": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "501916",
+          "accounting": {
+            "input_bytes": "3038181628",
+            "records": "53155805",
+            "work_charged": "10988198268",
+            "peak_live_capacity_bytes": "2289831500"
+          }
+        },
+        "pfr-statement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "383035",
+          "accounting": {
+            "input_bytes": "1802636314",
+            "records": "31316100",
+            "work_charged": "5704270968",
+            "peak_live_capacity_bytes": "1604195398"
+          }
+        }
+      },
+      "instructions": 399450974042,
+      "switches": 350211,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 134.546875,
+      "read_bytes": 4840817942,
+      "process_exit": 0,
+      "task": "pfr",
+      "group": "library",
+      "block": 3,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 4840817942,
+      "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+      "members": {
+        "pfr": {
+          "input": "8f1449ce3984a61aca2e004290894aab2cc5a087fefe9d5722d8e0b23073d72b",
+          "size": 3038181628
+        },
+        "pfr-statement": {
+          "input": "8a917ba183db1a5fe912104333445fbb8d1c8db213b665ac3109387b978ea610",
+          "size": 1802636314
+        }
+      },
+      "report_sha256": "af10d6cd7421d956649ccc889db8965b231c32aabc94c7821e0a2c7afbefa284",
+      "judgment_sha256": "1ed26d25998a35a5109f26491fa62397820241ddd0722abab42e6746b7e63f3b"
+    },
+    {
       "utc": "2027-01-02T11:22:19.004246+00:00",
       "seconds": 10.971643199969549,
       "peak": 4675190784,

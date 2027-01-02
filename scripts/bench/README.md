@@ -325,6 +325,25 @@ sets sampled every 50 ms. Other projects reported the largest individual
 peak. The two schedules can give different times and memory use for
 multi-export projects.
 
+### Paired checks on identical inputs
+
+The [control runs](evidence/zen3-paired.csv) compare the previous release
+(A, `8b66af3`) with the refreshed release (B, `37c0613`), each with its own
+PGO profile. Both checked the same original 514 Arena inputs and the same
+Equational Theories export. We alternated the order in four pairs (AB,
+BA, BA, AB). Times are arithmetic means. Changes use paired log ratios
+with two-sided 95% Student intervals.
+
+| Workload | A (s) | B (s) | Elapsed change | Instructions change |
+| --- | ---: | ---: | ---: | ---: |
+| Arena, 514 inputs | 15.73 | 15.70 | −0.15% [−2.06%, +1.80%] | +0.30% [−1.27%, +1.89%] |
+| Equational Theories | 16.12 | 16.09 | −0.20% [−1.11%, +0.73%] | −1.15% [−1.89%, −0.40%] |
+
+Neither interval for elapsed time resolves a difference. On Equational
+Theories, other processes averaged 0.35 busy CPUs for both builds during
+the paired checks. They used 1.36–1.60 CPUs during the four refresh passes.
+The controls are separate from the README totals.
+
 ### Worker scheduling and graph retention
 
 Workers now pull regular files from the pending batch as they finish checking.
