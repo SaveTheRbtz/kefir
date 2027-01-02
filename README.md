@@ -26,6 +26,7 @@ Ryzen 9 5900X · Windows · 80 GiB limit · PGO + fat LTO · `37c0613`
 | [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **10.3 ± 0.6** | 632.4 ± 14.2 | 4.54 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.7 ± 0.5** | 734.4 ± 1.9 | 3.73 |
 | [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **9.2 ± 1.9** | 542.7 ± 59.6 | 3.57 |
+| [FormalChem](https://github.com/FormalChem/FormalChem/tree/c4c43db347098cefd11b967979adfee0a8a1f181) | 1/1 | **8.8 ± 0.1** | 452.8 ± 2.3 | 3.04 |
 | [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.1 ± 0.2** | 556.4 ± 1.5 | 4.46 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **7.7 ± 0.1** | 393.2 ± 3.7 | 5.84 |
 | [DeepMind Formal Papers (two PaperLib roots)](https://github.com/google-deepmind/formal-papers/tree/8391c739c56881e15eedc60678b787bd7d558f9f) | 1/1 | **7.6 ± 0.2** | 395.9 ± 9.7 | 3.11 |
