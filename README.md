@@ -16,11 +16,14 @@ Ryzen 9 5900X · Windows · 80 GiB limit · PGO + fat LTO · `37c0613`
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 517/517 | **16.1 ± 1.5** | 1,012.1 ± 7.6 | 7.33 |
+| [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **16.5 ± 0.4** | 531.2 ± 1.6 | 4.13 |
 | [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **11.6 ± 0.9** | 427.2 ± 3.1 | 4.34 |
 | [TauCeti (two roots)](https://github.com/TauCetiProject/TauCeti/tree/16d634309de641b138e0d1edf56c20e1435d608a) | 1/1 | **10.3 ± 0.1** | 530.4 ± 2.1 | 3.24 |
 | [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.7 ± 0.5** | 734.4 ± 1.9 | 3.73 |
+| [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **8.1 ± 0.2** | 556.4 ± 1.5 | 4.46 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **7.7 ± 0.1** | 393.2 ± 3.7 | 5.84 |
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **3.8 ± 0.1** | 226.5 ± 4.2 | 3.45 |
+| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **3.5 ± 0.1** | 199.6 ± 1.8 | 3.65 |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
