@@ -9,6 +9,27 @@ declarations exported by [lean4export](https://github.com/leanprover/lean4export
 (formats 3.1.0 and 3.2.0). It checks every type and proof and re-derives
 inductive types and their recursors from the declarations.
 
+## Zen 3 refresh
+
+Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `37c0613`
+
+| Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Arena | 517/517 | **16.4 ± 0.8** | 1,021.0 ± 8.4 | 7.23 |
+| [Lean US Law (six roots)](https://github.com/lexifina/lean-us-law/tree/07d1dc154aefdea4e156a0fdb794ed8ac71d43cc) | 1/1 | **9.6 ± 0.4** | 734.1 ± 0.7 | 3.51 |
+
+Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
+[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
+
+The [new measurements](scripts/bench/evidence/zen3-refresh.json) cover
+four timed passes per row. We retrained PGO on the
+[517-case Arena](https://github.com/leanprover/lean-kernel-arena/actions/runs/53223709733),
+the [previous project exports](https://github.com/SaveTheRbtz/kefir/blob/37c06131003556d56aadef22e064ecf2d52e7a17/scripts/bench/windows/projects.csv),
+TauCeti at [`5913d8b`](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa),
+formal-math, Navier–Stokes and both short GRH variants.
+Timed project links identify the refreshed revisions. The previous sweep
+follows while the remaining checks finish.
+
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
