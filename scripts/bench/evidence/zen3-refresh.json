@@ -476,6 +476,794 @@
       "judgment_sha256": "39b94ac1ad5ddd68463056174bbf8a558811c7074d0521a57af761551650ff9e"
     },
     {
+      "utc": "2027-01-02T11:18:42.524996+00:00",
+      "seconds": 20.5485231000348,
+      "peak": 6386184192,
+      "sampled_peak": 6320730112,
+      "median": 4331515904,
+      "samples": 411,
+      "period": 0.05,
+      "max_gap": 0.07467870000982657,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 10
+      },
+      "report": {
+        "formal-3sum-apsp-endstatement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "52394",
+          "accounting": {
+            "input_bytes": "557988579",
+            "records": "10679903",
+            "work_charged": "2134712129",
+            "peak_live_capacity_bytes": "497419698"
+          }
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "61237",
+          "accounting": {
+            "input_bytes": "683848043",
+            "records": "12980112",
+            "work_charged": "2792535959",
+            "peak_live_capacity_bytes": "653733886"
+          }
+        },
+        "formal-eth": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70825",
+          "accounting": {
+            "input_bytes": "583515505",
+            "records": "10913490",
+            "work_charged": "1514961290",
+            "peak_live_capacity_bytes": "444640898"
+          }
+        },
+        "formal-isp-hilbert-spaces": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "54482",
+          "accounting": {
+            "input_bytes": "394375059",
+            "records": "7338789",
+            "work_charged": "992716333",
+            "peak_live_capacity_bytes": "324668330"
+          }
+        },
+        "formal-lattices-machine": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "42122",
+          "accounting": {
+            "input_bytes": "368277448",
+            "records": "6912240",
+            "work_charged": "949962669",
+            "peak_live_capacity_bytes": "302505736"
+          }
+        },
+        "formal-lattices-paper1": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "217250",
+          "accounting": {
+            "input_bytes": "3016269568",
+            "records": "53767399",
+            "work_charged": "23082084582",
+            "peak_live_capacity_bytes": "3561198472"
+          }
+        },
+        "formal-lattices-papers2to4": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "192870",
+          "accounting": {
+            "input_bytes": "2593971372",
+            "records": "46481071",
+            "work_charged": "41759971323",
+            "peak_live_capacity_bytes": "2431406748"
+          }
+        },
+        "formal-vp-vnp": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "60921",
+          "accounting": {
+            "input_bytes": "620656958",
+            "records": "11622527",
+            "work_charged": "1835102607",
+            "peak_live_capacity_bytes": "420518186"
+          }
+        },
+        "formal-zeta23-xiprime": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "71198",
+          "accounting": {
+            "input_bytes": "650513601",
+            "records": "12164685",
+            "work_charged": "1662527557",
+            "peak_live_capacity_bytes": "433770666"
+          }
+        },
+        "formal-zeta23": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70575",
+          "accounting": {
+            "input_bytes": "641338862",
+            "records": "11986860",
+            "work_charged": "1649476950",
+            "peak_live_capacity_bytes": "541285798"
+          }
+        }
+      },
+      "instructions": 1075738141988,
+      "switches": 73307,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 308.109375,
+      "read_bytes": 10110754995,
+      "process_exit": 0,
+      "task": "formal-3sum-apsp-endstatement",
+      "group": "formal",
+      "block": 0,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 10110754995,
+      "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+      "members": {
+        "formal-3sum-apsp-endstatement": {
+          "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+          "size": 557988579
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "input": "da1eccda3f08918609443105e62c42efc34b1e4351661873bc991cf776396dea",
+          "size": 683848043
+        },
+        "formal-eth": {
+          "input": "66e423b713dfad0806dc9a195eee3513db9a1cb4e9bf4396b56872f48d87f061",
+          "size": 583515505
+        },
+        "formal-isp-hilbert-spaces": {
+          "input": "2c9c07ee62c8e0672929f734b77c29c646979e497bba04faee20c68d520e8f62",
+          "size": 394375059
+        },
+        "formal-lattices-machine": {
+          "input": "acdedb86bfdb933d9e612d2bc59ef3ec600f59e831c08a6eda9cf254c4df7939",
+          "size": 368277448
+        },
+        "formal-lattices-paper1": {
+          "input": "987109e1e1c0063d0f3f9a97509259cc929853748e1c47f71dae2cca54d259be",
+          "size": 3016269568
+        },
+        "formal-lattices-papers2to4": {
+          "input": "6372d2b8ced07dafc8f3659f970c2350323dafab8535ad9c5adb198f6de51c59",
+          "size": 2593971372
+        },
+        "formal-vp-vnp": {
+          "input": "60d25e1af9cede90e4a7ba2b2169b9d8eef2d540397cb5d3cdd6e319821b2bcc",
+          "size": 620656958
+        },
+        "formal-zeta23-xiprime": {
+          "input": "752b8cf3359e9dbd720caed17b795e334298c5cdee3af8f1d15671859c296b96",
+          "size": 650513601
+        },
+        "formal-zeta23": {
+          "input": "bce54afcf98648e1e54eb22aa1bbfe6eb759019852e3fe38b9d8876b989c22db",
+          "size": 641338862
+        }
+      },
+      "report_sha256": "340fc81fdc9eb0086b0e460bc1be87fc04004cc43f3bcddbbb21223f1b1656aa",
+      "judgment_sha256": "456e0422336ffca21336beb14835c289e369db14feb11a9db984b44d74afe7e0"
+    },
+    {
+      "utc": "2027-01-02T11:19:03.138901+00:00",
+      "seconds": 19.059107100008987,
+      "peak": 6380122112,
+      "sampled_peak": 6256054272,
+      "median": 4215388160.0,
+      "samples": 382,
+      "period": 0.05,
+      "max_gap": 0.07619910000357777,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 10
+      },
+      "report": {
+        "formal-3sum-apsp-endstatement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "52394",
+          "accounting": {
+            "input_bytes": "557988579",
+            "records": "10679903",
+            "work_charged": "2135265010",
+            "peak_live_capacity_bytes": "609911122"
+          }
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "61237",
+          "accounting": {
+            "input_bytes": "683848043",
+            "records": "12980112",
+            "work_charged": "2804565923",
+            "peak_live_capacity_bytes": "817966226"
+          }
+        },
+        "formal-eth": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70825",
+          "accounting": {
+            "input_bytes": "583515505",
+            "records": "10913490",
+            "work_charged": "1519598760",
+            "peak_live_capacity_bytes": "428078886"
+          }
+        },
+        "formal-isp-hilbert-spaces": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "54482",
+          "accounting": {
+            "input_bytes": "394375059",
+            "records": "7338789",
+            "work_charged": "988452935",
+            "peak_live_capacity_bytes": "292987122"
+          }
+        },
+        "formal-lattices-machine": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "42122",
+          "accounting": {
+            "input_bytes": "368277448",
+            "records": "6912240",
+            "work_charged": "960719086",
+            "peak_live_capacity_bytes": "349041764"
+          }
+        },
+        "formal-lattices-paper1": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "217250",
+          "accounting": {
+            "input_bytes": "3016269568",
+            "records": "53767399",
+            "work_charged": "23052963240",
+            "peak_live_capacity_bytes": "3306539864"
+          }
+        },
+        "formal-lattices-papers2to4": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "192870",
+          "accounting": {
+            "input_bytes": "2593971372",
+            "records": "46481071",
+            "work_charged": "42139942832",
+            "peak_live_capacity_bytes": "2472888640"
+          }
+        },
+        "formal-vp-vnp": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "60921",
+          "accounting": {
+            "input_bytes": "620656958",
+            "records": "11622527",
+            "work_charged": "1846226853",
+            "peak_live_capacity_bytes": "492284222"
+          }
+        },
+        "formal-zeta23-xiprime": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "71198",
+          "accounting": {
+            "input_bytes": "650513601",
+            "records": "12164685",
+            "work_charged": "1664742879",
+            "peak_live_capacity_bytes": "511809306"
+          }
+        },
+        "formal-zeta23": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70575",
+          "accounting": {
+            "input_bytes": "641338862",
+            "records": "11986860",
+            "work_charged": "1648862787",
+            "peak_live_capacity_bytes": "572146454"
+          }
+        }
+      },
+      "instructions": 1072596005725,
+      "switches": 64140,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 306.859375,
+      "read_bytes": 10110754995,
+      "process_exit": 0,
+      "task": "formal-3sum-apsp-endstatement",
+      "group": "formal",
+      "block": 1,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 10110754995,
+      "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+      "members": {
+        "formal-3sum-apsp-endstatement": {
+          "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+          "size": 557988579
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "input": "da1eccda3f08918609443105e62c42efc34b1e4351661873bc991cf776396dea",
+          "size": 683848043
+        },
+        "formal-eth": {
+          "input": "66e423b713dfad0806dc9a195eee3513db9a1cb4e9bf4396b56872f48d87f061",
+          "size": 583515505
+        },
+        "formal-isp-hilbert-spaces": {
+          "input": "2c9c07ee62c8e0672929f734b77c29c646979e497bba04faee20c68d520e8f62",
+          "size": 394375059
+        },
+        "formal-lattices-machine": {
+          "input": "acdedb86bfdb933d9e612d2bc59ef3ec600f59e831c08a6eda9cf254c4df7939",
+          "size": 368277448
+        },
+        "formal-lattices-paper1": {
+          "input": "987109e1e1c0063d0f3f9a97509259cc929853748e1c47f71dae2cca54d259be",
+          "size": 3016269568
+        },
+        "formal-lattices-papers2to4": {
+          "input": "6372d2b8ced07dafc8f3659f970c2350323dafab8535ad9c5adb198f6de51c59",
+          "size": 2593971372
+        },
+        "formal-vp-vnp": {
+          "input": "60d25e1af9cede90e4a7ba2b2169b9d8eef2d540397cb5d3cdd6e319821b2bcc",
+          "size": 620656958
+        },
+        "formal-zeta23-xiprime": {
+          "input": "752b8cf3359e9dbd720caed17b795e334298c5cdee3af8f1d15671859c296b96",
+          "size": 650513601
+        },
+        "formal-zeta23": {
+          "input": "bce54afcf98648e1e54eb22aa1bbfe6eb759019852e3fe38b9d8876b989c22db",
+          "size": 641338862
+        }
+      },
+      "report_sha256": "c91e5f3db6505efe5f9a69c4c2044764a4e7a7ffcf4e486dd73d90bf974767f6",
+      "judgment_sha256": "456e0422336ffca21336beb14835c289e369db14feb11a9db984b44d74afe7e0"
+    },
+    {
+      "utc": "2027-01-02T11:19:22.263429+00:00",
+      "seconds": 19.660996999999043,
+      "peak": 6101729280,
+      "sampled_peak": 6089326592,
+      "median": 4239931392.0,
+      "samples": 394,
+      "period": 0.05,
+      "max_gap": 0.0727943999809213,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 10
+      },
+      "report": {
+        "formal-3sum-apsp-endstatement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "52394",
+          "accounting": {
+            "input_bytes": "557988579",
+            "records": "10679903",
+            "work_charged": "2146057552",
+            "peak_live_capacity_bytes": "470879022"
+          }
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "61237",
+          "accounting": {
+            "input_bytes": "683848043",
+            "records": "12980112",
+            "work_charged": "2809291413",
+            "peak_live_capacity_bytes": "590540878"
+          }
+        },
+        "formal-eth": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70825",
+          "accounting": {
+            "input_bytes": "583515505",
+            "records": "10913490",
+            "work_charged": "1497235450",
+            "peak_live_capacity_bytes": "369588402"
+          }
+        },
+        "formal-isp-hilbert-spaces": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "54482",
+          "accounting": {
+            "input_bytes": "394375059",
+            "records": "7338789",
+            "work_charged": "997151292",
+            "peak_live_capacity_bytes": "356485374"
+          }
+        },
+        "formal-lattices-machine": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "42122",
+          "accounting": {
+            "input_bytes": "368277448",
+            "records": "6912240",
+            "work_charged": "945610815",
+            "peak_live_capacity_bytes": "283070272"
+          }
+        },
+        "formal-lattices-paper1": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "217250",
+          "accounting": {
+            "input_bytes": "3016269568",
+            "records": "53767399",
+            "work_charged": "23070091595",
+            "peak_live_capacity_bytes": "3631779340"
+          }
+        },
+        "formal-lattices-papers2to4": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "192870",
+          "accounting": {
+            "input_bytes": "2593971372",
+            "records": "46481071",
+            "work_charged": "41751802365",
+            "peak_live_capacity_bytes": "2587663480"
+          }
+        },
+        "formal-vp-vnp": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "60921",
+          "accounting": {
+            "input_bytes": "620656958",
+            "records": "11622527",
+            "work_charged": "1851080614",
+            "peak_live_capacity_bytes": "544658610"
+          }
+        },
+        "formal-zeta23-xiprime": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "71198",
+          "accounting": {
+            "input_bytes": "650513601",
+            "records": "12164685",
+            "work_charged": "1663959467",
+            "peak_live_capacity_bytes": "481274518"
+          }
+        },
+        "formal-zeta23": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70575",
+          "accounting": {
+            "input_bytes": "641338862",
+            "records": "11986860",
+            "work_charged": "1648999447",
+            "peak_live_capacity_bytes": "458493774"
+          }
+        }
+      },
+      "instructions": 1074560714258,
+      "switches": 63117,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 308.28125,
+      "read_bytes": 10110754995,
+      "process_exit": 0,
+      "task": "formal-3sum-apsp-endstatement",
+      "group": "formal",
+      "block": 2,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 10110754995,
+      "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+      "members": {
+        "formal-3sum-apsp-endstatement": {
+          "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+          "size": 557988579
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "input": "da1eccda3f08918609443105e62c42efc34b1e4351661873bc991cf776396dea",
+          "size": 683848043
+        },
+        "formal-eth": {
+          "input": "66e423b713dfad0806dc9a195eee3513db9a1cb4e9bf4396b56872f48d87f061",
+          "size": 583515505
+        },
+        "formal-isp-hilbert-spaces": {
+          "input": "2c9c07ee62c8e0672929f734b77c29c646979e497bba04faee20c68d520e8f62",
+          "size": 394375059
+        },
+        "formal-lattices-machine": {
+          "input": "acdedb86bfdb933d9e612d2bc59ef3ec600f59e831c08a6eda9cf254c4df7939",
+          "size": 368277448
+        },
+        "formal-lattices-paper1": {
+          "input": "987109e1e1c0063d0f3f9a97509259cc929853748e1c47f71dae2cca54d259be",
+          "size": 3016269568
+        },
+        "formal-lattices-papers2to4": {
+          "input": "6372d2b8ced07dafc8f3659f970c2350323dafab8535ad9c5adb198f6de51c59",
+          "size": 2593971372
+        },
+        "formal-vp-vnp": {
+          "input": "60d25e1af9cede90e4a7ba2b2169b9d8eef2d540397cb5d3cdd6e319821b2bcc",
+          "size": 620656958
+        },
+        "formal-zeta23-xiprime": {
+          "input": "752b8cf3359e9dbd720caed17b795e334298c5cdee3af8f1d15671859c296b96",
+          "size": 650513601
+        },
+        "formal-zeta23": {
+          "input": "bce54afcf98648e1e54eb22aa1bbfe6eb759019852e3fe38b9d8876b989c22db",
+          "size": 641338862
+        }
+      },
+      "report_sha256": "9904d0be075fd6fc3f734df474e6cc1eaf2b20ff72e223531f07ccffe0aef028",
+      "judgment_sha256": "456e0422336ffca21336beb14835c289e369db14feb11a9db984b44d74afe7e0"
+    },
+    {
+      "utc": "2027-01-02T11:19:41.988640+00:00",
+      "seconds": 20.069323499978054,
+      "peak": 6563196928,
+      "sampled_peak": 6560256000,
+      "median": 3980144640.0,
+      "samples": 402,
+      "period": 0.05,
+      "max_gap": 0.07835329999215901,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 10
+      },
+      "report": {
+        "formal-3sum-apsp-endstatement": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "52394",
+          "accounting": {
+            "input_bytes": "557988579",
+            "records": "10679903",
+            "work_charged": "2136616355",
+            "peak_live_capacity_bytes": "612423522"
+          }
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "61237",
+          "accounting": {
+            "input_bytes": "683848043",
+            "records": "12980112",
+            "work_charged": "2797978644",
+            "peak_live_capacity_bytes": "663729714"
+          }
+        },
+        "formal-eth": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70825",
+          "accounting": {
+            "input_bytes": "583515505",
+            "records": "10913490",
+            "work_charged": "1512366922",
+            "peak_live_capacity_bytes": "453614246"
+          }
+        },
+        "formal-isp-hilbert-spaces": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "54482",
+          "accounting": {
+            "input_bytes": "394375059",
+            "records": "7338789",
+            "work_charged": "989509522",
+            "peak_live_capacity_bytes": "279363874"
+          }
+        },
+        "formal-lattices-machine": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "42122",
+          "accounting": {
+            "input_bytes": "368277448",
+            "records": "6912240",
+            "work_charged": "951381193",
+            "peak_live_capacity_bytes": "312297084"
+          }
+        },
+        "formal-lattices-paper1": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "217250",
+          "accounting": {
+            "input_bytes": "3016269568",
+            "records": "53767399",
+            "work_charged": "23410032626",
+            "peak_live_capacity_bytes": "4092231428"
+          }
+        },
+        "formal-lattices-papers2to4": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "192870",
+          "accounting": {
+            "input_bytes": "2593971372",
+            "records": "46481071",
+            "work_charged": "41761485555",
+            "peak_live_capacity_bytes": "2679413688"
+          }
+        },
+        "formal-vp-vnp": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "60921",
+          "accounting": {
+            "input_bytes": "620656958",
+            "records": "11622527",
+            "work_charged": "1826126335",
+            "peak_live_capacity_bytes": "477242478"
+          }
+        },
+        "formal-zeta23-xiprime": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "71198",
+          "accounting": {
+            "input_bytes": "650513601",
+            "records": "12164685",
+            "work_charged": "1679409594",
+            "peak_live_capacity_bytes": "521009058"
+          }
+        },
+        "formal-zeta23": {
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": "70575",
+          "accounting": {
+            "input_bytes": "641338862",
+            "records": "11986860",
+            "work_charged": "1650016316",
+            "peak_live_capacity_bytes": "533923394"
+          }
+        }
+      },
+      "instructions": 1070655842364,
+      "switches": 62125,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 302.03125,
+      "read_bytes": 10110754995,
+      "process_exit": 0,
+      "task": "formal-3sum-apsp-endstatement",
+      "group": "formal",
+      "block": 3,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 10110754995,
+      "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+      "members": {
+        "formal-3sum-apsp-endstatement": {
+          "input": "c3141824fb41475eb2992795dfa0f243aed1fe0706e82bdc13a50cba4a39eb68",
+          "size": 557988579
+        },
+        "formal-3sum-apsp-paperstatements": {
+          "input": "da1eccda3f08918609443105e62c42efc34b1e4351661873bc991cf776396dea",
+          "size": 683848043
+        },
+        "formal-eth": {
+          "input": "66e423b713dfad0806dc9a195eee3513db9a1cb4e9bf4396b56872f48d87f061",
+          "size": 583515505
+        },
+        "formal-isp-hilbert-spaces": {
+          "input": "2c9c07ee62c8e0672929f734b77c29c646979e497bba04faee20c68d520e8f62",
+          "size": 394375059
+        },
+        "formal-lattices-machine": {
+          "input": "acdedb86bfdb933d9e612d2bc59ef3ec600f59e831c08a6eda9cf254c4df7939",
+          "size": 368277448
+        },
+        "formal-lattices-paper1": {
+          "input": "987109e1e1c0063d0f3f9a97509259cc929853748e1c47f71dae2cca54d259be",
+          "size": 3016269568
+        },
+        "formal-lattices-papers2to4": {
+          "input": "6372d2b8ced07dafc8f3659f970c2350323dafab8535ad9c5adb198f6de51c59",
+          "size": 2593971372
+        },
+        "formal-vp-vnp": {
+          "input": "60d25e1af9cede90e4a7ba2b2169b9d8eef2d540397cb5d3cdd6e319821b2bcc",
+          "size": 620656958
+        },
+        "formal-zeta23-xiprime": {
+          "input": "752b8cf3359e9dbd720caed17b795e334298c5cdee3af8f1d15671859c296b96",
+          "size": 650513601
+        },
+        "formal-zeta23": {
+          "input": "bce54afcf98648e1e54eb22aa1bbfe6eb759019852e3fe38b9d8876b989c22db",
+          "size": 641338862
+        }
+      },
+      "report_sha256": "7b0a59ee3c79a9e1327af071c6a1823ece8d49f3ea6022ef6d4ae9d63b5162fc",
+      "judgment_sha256": "456e0422336ffca21336beb14835c289e369db14feb11a9db984b44d74afe7e0"
+    },
+    {
       "utc": "2027-01-02T11:15:55.350416+00:00",
       "seconds": 3.665648600028362,
       "peak": 3671732224,
@@ -1642,6 +2430,222 @@
       },
       "report_sha256": "e68855f23df19eb3c371ea9d25d381696e5367b2adabd613d0db408ed176f6f4",
       "judgment_sha256": "c31f5398ef5b468f1fa80c2ef67957bce2c42dc60b8db942b7448f94b557a5bd"
+    },
+    {
+      "utc": "2027-01-02T11:20:06.382701+00:00",
+      "seconds": 17.44021570001496,
+      "peak": 4281348096,
+      "sampled_peak": 4258512896,
+      "median": 2772684800,
+      "samples": 349,
+      "period": 0.05,
+      "max_gap": 0.06396310002310202,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "30971501060",
+          "peak_live_capacity_bytes": "3838412592"
+        }
+      },
+      "instructions": 830396056929,
+      "switches": 583952,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 200.828125,
+      "read_bytes": 7856803652,
+      "process_exit": 0,
+      "task": "ns",
+      "group": "ns",
+      "block": 0,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 7856803652,
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "report_sha256": "1dba5d5b8f9afd229427d33010d321f7de30b98a8186e8c205610ae96ef306c3",
+      "judgment_sha256": "2f02dcc3c63b5a0da38c0523116ed03f8037d6b8d139ad3c2ab90f63def0351c"
+    },
+    {
+      "utc": "2027-01-02T11:20:23.887882+00:00",
+      "seconds": 17.218807499972172,
+      "peak": 4189995008,
+      "sampled_peak": 4171825152,
+      "median": 2801041408,
+      "samples": 345,
+      "period": 0.05,
+      "max_gap": 0.06356260000029579,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "31455465224",
+          "peak_live_capacity_bytes": "3871145812"
+        }
+      },
+      "instructions": 835221270746,
+      "switches": 600319,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 202.515625,
+      "read_bytes": 7856803652,
+      "process_exit": 0,
+      "task": "ns",
+      "group": "ns",
+      "block": 1,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 7856803652,
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "report_sha256": "d54626f3cc82214bfc18bb9f4f378ca0631f9cd512d595a59929c02309abc1e4",
+      "judgment_sha256": "2f02dcc3c63b5a0da38c0523116ed03f8037d6b8d139ad3c2ab90f63def0351c"
+    },
+    {
+      "utc": "2027-01-02T11:20:41.169239+00:00",
+      "seconds": 30.96519580000313,
+      "peak": 4704845824,
+      "sampled_peak": 4704129024,
+      "median": 4156010496,
+      "samples": 619,
+      "period": 0.05,
+      "max_gap": 0.06774510000832379,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "39183040611",
+          "peak_live_capacity_bytes": "4426901052"
+        }
+      },
+      "instructions": 1182002917591,
+      "switches": 785719,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 256.53125,
+      "read_bytes": 7856803652,
+      "process_exit": 0,
+      "task": "ns",
+      "group": "ns",
+      "block": 2,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 7856803652,
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "report_sha256": "3afcd47619f21f9d2a819ba60b625039044aef24e36aca556a86c844ea16a6f8",
+      "judgment_sha256": "2f02dcc3c63b5a0da38c0523116ed03f8037d6b8d139ad3c2ab90f63def0351c"
+    },
+    {
+      "utc": "2027-01-02T11:21:12.218925+00:00",
+      "seconds": 19.709538499999326,
+      "peak": 4188545024,
+      "sampled_peak": 4155916288,
+      "median": 3126390784.0,
+      "samples": 394,
+      "period": 0.05,
+      "max_gap": 0.06325879995711148,
+      "jobs": 1,
+      "file_scheduling": "single-process",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:e247be6749c9e2592dad7228f588107d03fafbcaf66f75e38a966502484fe2db",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "31830794766",
+          "peak_live_capacity_bytes": "3892690888"
+        }
+      },
+      "instructions": 851200814183,
+      "switches": 705928,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 201.703125,
+      "read_bytes": 7856803652,
+      "process_exit": 0,
+      "task": "ns",
+      "group": "ns",
+      "block": 3,
+      "budget": 96,
+      "revision": "37c06131003556d56aadef22e064ecf2d52e7a17",
+      "binary": "B8C45D348F480DA27C287DAF8D12C3E4FDFC28E2B091C82E25B4DFFCB9E0C76E",
+      "source": "6c17f602496188b0386dec635ab678292ab5925c7877acf2a05fbca92a92219b",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 7856803652,
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "report_sha256": "5bd8a54429cf34e0321cc5560df0869b6fd212ee39ca02c40403e3ae680db46f",
+      "judgment_sha256": "2f02dcc3c63b5a0da38c0523116ed03f8037d6b8d139ad3c2ab90f63def0351c"
     },
     {
       "utc": "2027-01-02T11:18:03.777242+00:00",

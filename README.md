@@ -16,6 +16,8 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `37c0613`
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 517/517 | **16.4 ± 0.8** | 1,021.0 ± 8.4 | 7.23 |
+| Navier–Stokes | 1/1 | **21.3 ± 10.4** | 924.7 ± 273.4 | 4.38 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **19.8 ± 1.0** | 1,073.4 ± 3.6 | 6.11 |
 | [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **17.1 ± 0.1** | 530.4 ± 4.1 | 3.94 |
 | [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **16.9 ± 1.2** | 791.2 ± 41.9 | 4.93 |
 | [TensorLean (one kernel)](https://github.com/TensorLean/TensorLean/tree/f2feefa19b45451ba7fb922d698a29a62e069e53) | 1/1 | **12.1 ± 1.3** | 429.4 ± 18.2 | 4.47 |
